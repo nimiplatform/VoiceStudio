@@ -5,7 +5,7 @@ import { apiFetch } from '@/lib/api/client';
 import { acquireSynthesis } from '@/lib/synthesis-lock';
 import { beginAppActivity } from '@/lib/app-activity';
 import { claimPlayback } from '@/lib/audio/playback';
-import { segmentGenInputs } from '../../../../../../frontend/src/utils/segments';
+import { segmentGenInputs } from '@shared/utils/segments';
 import type { DubSegment } from './dub-session';
 export const LIVE_DUB_PREVIEW_DELAY_MS=400;
 type Active={id:string;controller:AbortController;audio?:HTMLAudioElement;url?:string;release:()=>void;finish:()=>void;releasePlayback?:()=>void};

@@ -5,8 +5,8 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const resources = path.join(root, '.nimi/local/production-resources');
 for (const dir of ['business', 'brand', 'native', 'media']) await mkdir(path.join(resources, dir), { recursive: true });
-for (const file of ['32x32.png', '128x128.png', 'icon.png', 'icon.ico'])
-  await copyFile(path.join(root, 'frontend/src-tauri/icons', file), path.join(resources, 'brand', file));
+for (const file of ['32x32.png', 'icon.png', 'icon.ico'])
+  await copyFile(path.join(root, 'electron/build/icons', file), path.join(resources, 'brand', file));
 await copyFile(path.join(root, 'native/desktop-bridge/target/release/voicestudio-desktop-bridge.exe'),
   path.join(resources, 'native/voicestudio-desktop-bridge.exe'));
 const python = path.join(root, 'backend/business/.venv/Scripts/python.exe');

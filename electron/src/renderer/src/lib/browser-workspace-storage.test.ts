@@ -5,7 +5,7 @@ afterEach(() => {
   localStorage.clear();
   vi.resetModules();
 });
-const load = () => import('../../../../../frontend/src/utils/browserWorkspaceStorage');
+const load = () => import('@shared/utils/browserWorkspaceStorage');
 it('preserves the exact native keys and old records', async () => {
   localStorage.setItem('voicestudio.clone.settings.v1', 'original');
   const store = await load();

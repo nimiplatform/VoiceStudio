@@ -1,126 +1,121 @@
-import { Link, useRouterState } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { PanelLeftIcon, PanelLeftOpenIcon, SettingsIcon } from 'lucide-react';
 import { brandIcon, brandArtwork } from '@/lib/brand';
-import { isMac } from '@/components/bridge';
+import { appVersion, isMac } from '@/components/bridge';
 import { cn } from '@/lib/utils';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { usePaneResize } from '@/hooks/use-pane-resize';
-import { setWorkspace, useWorkspace } from '@/lib/store/workspace';
-import { VoicesSidebar } from '@/features/clone/voices-sidebar';
+import { useWindowFullscreen } from '@/hooks/use-window-fullscreen';
+import { MAC_TRAFFIC_LIGHTS_BAND } from '@shared/utils/windowChrome';
+import { useWorkspace } from '@/lib/store/workspace';
+import { useWorkspaceSidebarState } from './use-workspace-sidebar';
 import { WorkspaceNavigation } from './workspace-menu';
 import { StatusBar } from './status-bar';
-import { useState, useSyncExternalStore } from 'react';
-import { isWebWorkspace } from '@/lib/web-connection';
 
-const SECONDARY_ROUTES = new Set([
-  '/stories',
-  '/audiobook',
-  '/tools',
-  '/batch',
-  '/gallery',
-  '/personas',
-  '/projects',
-  '/dub',
-  '/design',
-  '/transcriptions',
-]);
-// A local-controls pane needs enough room for the actual workspace. At the
-// default desktop window, preserve navigation as a rail and restore the full
-// voice library automatically once both it and a local-controls pane leave a
-// useful editing canvas. Browser zoom and Windows display scaling are included
-// in the CSS viewport width, so this threshold also covers high-DPI layouts.
-const COMPACT_QUERY = '(max-width: 1680px)';
-
-function routeHasSecondarySidebar(pathname: string): boolean {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  return [...SECONDARY_ROUTES].some(
-    (route) => normalized === route || normalized.startsWith(`${route}/`),
-  );
-}
-
-function routeOwnsVoiceLibrary(pathname: string): boolean {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  return normalized === '/personas' || normalized.startsWith('/personas/');
-}
-
-function useCompactViewport(): boolean {
-  return useSyncExternalStore(
-    (notify) => {
-      const query = window.matchMedia(COMPACT_QUERY);
-      query.addEventListener('change', notify);
-      return () => query.removeEventListener('change', notify);
-    },
-    () => window.matchMedia(COMPACT_QUERY).matches,
-    () => false,
-  );
+export function versionTranslationKey(development: boolean) {
+  return development ? ('app.version_dev' as const) : ('app.version' as const);
 }
 
 export function WorkspaceSidebar() {
   const { t } = useTranslation();
-  const { libraryOpen, libraryTab } = useWorkspace();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const compactViewport = useCompactViewport();
-  const narrowRemoteViewport = useSyncExternalStore((notify) => {
-    const query = window.matchMedia('(max-width: 767px)'); query.addEventListener('change', notify);
-    return () => query.removeEventListener('change', notify);
-  }, () => isWebWorkspace && window.matchMedia('(max-width: 767px)').matches, () => false);
-  const compactContext = `${pathname}:${compactViewport}`;
-  const [expandedContext, setExpandedContext] = useState<string | null>(null);
-  const forceExpanded = expandedContext === compactContext;
-  const ownsVoiceLibrary = routeOwnsVoiceLibrary(pathname);
-  const compact =
-    !libraryOpen ||
-    ((narrowRemoteViewport || ownsVoiceLibrary || (compactViewport && routeHasSecondarySidebar(pathname))) &&
-      !forceExpanded);
-  const secondaryWorkspace = routeHasSecondarySidebar(pathname);
-  const setLibraryOpen = (libraryOpen: boolean) => setWorkspace({ libraryOpen });
+  const mac = isMac();
+  // Fullscreen hides the traffic lights, so their reserved corner is given back to the brand.
+  const trafficLights = mac && !useWindowFullscreen();
+  const versionLabel = t(versionTranslationKey(import.meta.env.DEV), {
+    version: appVersion(),
+  });
+  const { libraryOpen } = useWorkspace();
+  const { compact, compactViewport, narrowRemoteViewport, forceExpanded, secondaryWorkspace, setOpen } =
+    useWorkspaceSidebarState();
   const sidebarResize = usePaneResize({
-    storageKey: 'voicestudio.library-width',
+    storageKey: 'voicestudio.nav-width',
     side: 'left',
-    minimum: 220,
-    initial: 256,
-    maximum: 360,
+    minimum: 196,
+    initial: 216,
+    maximum: 288,
     reserve: compactViewport && secondaryWorkspace && forceExpanded ? 520 : 640,
     enabled: libraryOpen,
   });
   return (
     <>
-      {narrowRemoteViewport && !compact && <button type="button" className="fixed inset-0 z-40 bg-black/50" aria-label={t('common.close')} onClick={() => {setExpandedContext(null);setLibraryOpen(false);}} />}
+      {narrowRemoteViewport && !compact && (
+        <button
+          type="button"
+          className="fixed inset-0 z-40 bg-black/50"
+          aria-label={t('common.close')}
+          onClick={() => setOpen(false)}
+        />
+      )}
       {compact && (
         <aside
           aria-label={t('clone.saved_profiles')}
           data-slot="compact-main-sidebar"
-          className="brand-sidebar relative isolate grid h-dvh min-h-0 w-12 shrink-0 grid-rows-[auto_minmax(0,1fr)_auto_auto] overflow-hidden border-r border-border/50 bg-sidebar"
+          onDoubleClick={() => setOpen(true)}
+          className={cn(
+            'brand-sidebar relative isolate grid h-full min-h-0 shrink-0 grid-rows-[auto_minmax(0,1fr)_auto_auto] overflow-hidden bg-sidebar',
+            mac ? 'w-16' : 'w-12 border-r border-border/50',
+          )}
         >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('clone.toggle_sidebar')}
-            aria-expanded={false}
-            onClick={() => {
-              setExpandedContext(compactContext);
-              setLibraryOpen(true);
-            }}
+          {mac && (
+            <span
+              aria-hidden="true"
+              data-slot="compact-sidebar-divider"
+              style={{ top: 48 + (trafficLights ? MAC_TRAFFIC_LIGHTS_BAND : 0) }}
+              className="pointer-events-none absolute right-0 bottom-0 w-px bg-border/50"
+            />
+          )}
+          <div
+            data-slot="titlebar-row"
+            style={trafficLights ? { paddingTop: MAC_TRAFFIC_LIGHTS_BAND } : undefined}
+            className="workspace-titlebar box-content flex h-12 shrink-0 items-center justify-center"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('clone.toggle_sidebar')}
+              title={t('clone.toggle_sidebar')}
+              aria-expanded={false}
+              onClick={() => setOpen(true)}
+              className="group/rail relative"
+            >
+              <img
+                src={brandIcon}
+                alt=""
+                data-slot="rail-brand"
+                className="size-5 transition-opacity duration-150 group-hover/rail:opacity-0 group-focus-visible/rail:opacity-0 motion-reduce:transition-none"
+              />
+              <PanelLeftOpenIcon
+                aria-hidden="true"
+                className="absolute size-4 opacity-0 transition-opacity duration-150 group-hover/rail:opacity-100 group-focus-visible/rail:opacity-100 motion-reduce:transition-none"
+              />
+            </Button>
+          </div>
+          <WorkspaceNavigation compact />
+          {!mac && <StatusBar compact />}
+          <div
             className={cn(
-              'workspace-titlebar h-auto w-full shrink-0 rounded-none outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              isMac() && 'pt-5',
+              // One centered column, like the navigation above it.
+              'flex shrink-0 flex-col items-center gap-1 border-t border-border/50 py-2',
             )}
           >
-            <PanelLeftOpenIcon className="size-5" aria-hidden="true" />
-          </Button>
-          <WorkspaceNavigation compact />
-          <StatusBar compact />
-          <div className="flex shrink-0 flex-col items-center gap-1 border-t border-border/50 py-2">
             <Link
               to="/settings"
               aria-label={t('nav.settings')}
               title={t('nav.settings')}
-              className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+              className={cn(
+                buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+                'workspace-nav-item',
+              )}
             >
-              <SettingsIcon />
+              <SettingsIcon
+                className="workspace-nav-icon"
+                data-tone="settings"
+                data-motion="turn"
+              />
             </Link>
-
+            {mac && <StatusBar compact inline />}
           </div>
         </aside>
       )}
@@ -129,9 +124,11 @@ export function WorkspaceSidebar() {
           ref={sidebarResize.host}
           data-slot="main-sidebar"
           data-overlay={narrowRemoteViewport || undefined}
-          onKeyDown={(event) => {if(narrowRemoteViewport && event.key === 'Escape'){setExpandedContext(null);setLibraryOpen(false);}}}
+          onKeyDown={(event) => {
+            if (narrowRemoteViewport && event.key === 'Escape') setOpen(false);
+          }}
           style={{ width: sidebarResize.width }}
-          aria-label={t('clone.saved_profiles')}
+          aria-label={t('app.name')}
           className="brand-sidebar relative isolate grid h-full min-h-0 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-r border-border/50 bg-sidebar"
         >
           <img
@@ -141,47 +138,89 @@ export function WorkspaceSidebar() {
             className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-40 w-full object-cover object-right opacity-25 [mask-image:linear-gradient(black,transparent)] dark:opacity-40"
           />
           <header
-            className={cn(
-              'workspace-titlebar flex shrink-0 items-center gap-2 px-4',
-              isMac() && 'pl-20',
-            )}
+            data-slot="titlebar-row"
+            // The traffic lights own a strip above the brand (one shared constant
+            // with the main process); this drag row pads past it, never under it.
+            style={trafficLights ? { paddingTop: MAC_TRAFFIC_LIGHTS_BAND } : undefined}
+            className="workspace-titlebar box-content flex h-14 shrink-0 items-center gap-2 px-3"
           >
             <Link
               to="/"
-              aria-label={t('app.name')}
+              aria-label={`${t('app.name')} ${versionLabel}`}
               className="flex min-w-0 flex-1 items-center gap-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <img src={brandIcon} alt="" className="size-6 shrink-0" />
-              <span className="truncate text-base font-semibold">{t('app.name')}</span>
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate text-[15px] font-semibold tracking-tight">
+                  {t('app.name')}
+                </span>
+                <span className="mt-0.5 truncate text-[11px] leading-none text-muted-foreground tabular-nums">
+                  {versionLabel}
+                </span>
+              </span>
             </Link>
             <Button
+              type="button"
               variant="ghost"
               size="icon-sm"
               aria-label={t('common.close')}
-              onClick={() => {
-                setExpandedContext(null);
-                setLibraryOpen(false);
-              }}
+              title={t('common.close')}
+              onClick={() => setOpen(false)}
             >
-              <PanelLeftIcon />
+              <PanelLeftIcon aria-hidden="true" />
             </Button>
           </header>
           <div
             {...sidebarResize.separatorProps}
-            aria-label={t('clone.saved_profiles')}
+            aria-label={t('app.name')}
             className="absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none outline-none hover:bg-primary/15 focus-visible:bg-primary/30"
           />
-          <VoicesSidebar key={libraryTab} initialTab={libraryTab} />
-          <div className="flex min-w-0 shrink-0 flex-col border-t border-border/50">
+          <div className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">
             <WorkspaceNavigation />
-            <StatusBar />
-            <div className="flex items-center justify-between gap-2 border-t border-border/50 px-3 py-2">
-              <Link to="/settings" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
-                <SettingsIcon />
-                {t('nav.settings')}
-              </Link>
-
-            </div>
+          </div>
+          <div className="flex min-w-0 shrink-0 flex-col border-t border-border/50">
+            <StatusBar
+              footerLeading={
+                mac ? (
+                  <Link
+                    to="/settings"
+                    aria-label={t('nav.settings')}
+                    title={t('nav.settings')}
+                    className={cn(
+                      buttonVariants({ variant: 'ghost', size: 'sm' }),
+                      'workspace-nav-item h-7 min-w-0 shrink gap-1.5 px-2 text-xs',
+                    )}
+                  >
+                    <SettingsIcon
+                      className="workspace-nav-icon"
+                      data-tone="settings"
+                      data-motion="turn"
+                    />
+                    <span className="hidden min-w-0 truncate @[11rem]/engines:inline">
+                      {t('nav.settings')}
+                    </span>
+                  </Link>
+                ) : undefined
+              }
+            />
+            {!mac && (
+              <div className="flex items-center justify-between gap-2 border-t border-border/50 px-3 py-2">
+                <Link
+                  to="/settings"
+                  className={cn(
+                    buttonVariants({ variant: 'ghost', size: 'sm' }),
+                    'workspace-nav-item',
+                  )}
+                >
+                  <SettingsIcon
+                    className="workspace-nav-icon"
+                    data-tone="settings"
+                    data-motion="turn"
+                  />
+                  {t('nav.settings')}
+                </Link>
+              </div>
+            )}
           </div>
         </aside>
       )}

@@ -19,6 +19,7 @@ export class BackendSupervisor {
   readonly baseUrl = `http://127.0.0.1:${this.port}`;
   readonly connection = { remote: false, url: this.baseUrl, authenticated: true };
   readonly ownedRuntimeRoot = null;
+  readonly ownedRuntimeEntries: string[] = [];
   private secret = randomBytes(32).toString('hex');
   private child: ChildProcess | null = null;
   private tasks = new Map<string, AbortController>();
@@ -61,7 +62,7 @@ export class BackendSupervisor {
     const env: NodeJS.ProcessEnv = { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8',
       VOICESTUDIO_WORKER_SECRET: this.secret, OMNIVOICE_PORT: String(this.port) };
     for (const key of ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
-      'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'OMNIVOICE_DATA_DIR']) {
+      'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'OMNIVOICE_DATA_DIR', 'OMNIVOICE_DIAGNOSTICS_DIR']) {
       if (process.env[key]) env[key] = process.env[key];
     }
     const media = app.isPackaged ? join(root, 'media') : join(root, '.nimi/local/production-resources/media');

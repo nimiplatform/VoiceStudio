@@ -11,7 +11,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "blo
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-# Same native registration backend already pinned by Tauri.
+# Native global-shortcut registration backend.
 global-hotkey = "=0.8.0"
 arboard = { version = "3", features = ["wayland-data-control"] }
 enigo = { version = "0.3", features = ["serde"] }
@@ -20,6 +20,7 @@ enigo = { version = "0.3", features = ["serde"] }
 windows = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_Security"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication", "NSWorkspace"] }
 

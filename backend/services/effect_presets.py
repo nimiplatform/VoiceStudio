@@ -1,11 +1,16 @@
+"""Audio DSP effect preset definitions shared with deterministic business routes."""
+
 EFFECT_PRESETS = {
     "broadcast": {
         "label": "Broadcast",
         "icon": "📻",
-        "description": "Radio/podcast standard — warm, compressed, clear.",
+        "description": "Radio/podcast standard — even volume, warm and clear.",
+        # Backs the Clone "Even out volume" toggle. A slow leveler evens out
+        # passages; the old 3:1 / 5 ms / 80 ms compressor here flattened
+        # peaks and lifted decay tails (#3412). The limiter only catches overs.
         "chain": [
             {"type": "highpass", "cutoff_hz": 80},
-            {"type": "compressor", "threshold_db": -18, "ratio": 3.0, "attack_ms": 5, "release_ms": 80},
+            {"type": "leveler", "target_db": -20.0, "window_ms": 400, "amount": 0.7, "max_gain_db": 8.0, "smooth_ms": 200},
             {"type": "eq", "low_gain_db": 1.5, "mid_gain_db": 0, "high_gain_db": 2.0},
             {"type": "limiter", "threshold_db": -1.0},
         ],

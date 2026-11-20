@@ -2,8 +2,21 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExternalLinkIcon } from 'lucide-react';
 import { buttonVariants } from './ui/button';
+import { cn } from '@/lib/utils';
 import { getBridge } from './bridge';
-export function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
+export function ExternalLink({
+  href,
+  children,
+  showIcon = true,
+  variant = 'outline',
+  className,
+}: {
+  href: string;
+  children: React.ReactNode;
+  showIcon?: boolean;
+  variant?: 'outline' | 'ghost' | 'secondary' | 'link';
+  className?: string;
+}) {
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   return (
@@ -12,7 +25,7 @@ export function ExternalLink({ href, children }: { href: string; children: React
         href={href}
         target="_blank"
         rel="noreferrer"
-        className={buttonVariants({ variant: 'outline', size: 'sm' })}
+        className={cn(buttonVariants({ variant, size: 'sm' }), className)}
         onClick={(event) => {
           const bridge = getBridge();
           if (!bridge) return;
@@ -22,7 +35,7 @@ export function ExternalLink({ href, children }: { href: string; children: React
         }}
       >
         {children}
-        <ExternalLinkIcon />
+        {showIcon && <ExternalLinkIcon />}
       </a>
       {failed && (
         <span role="alert" className="text-sm text-destructive">

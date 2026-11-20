@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { splitRoundedMinutes } from '@shared/utils/timeFormat';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
+  CheckIcon,
   DownloadIcon,
   RefreshCwIcon,
   RotateCwIcon,
@@ -10,29 +12,77 @@ import {
   SparklesIcon,
   ChevronDownIcon,
   Clock3Icon,
+  ExternalLinkIcon,
   XIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
-import { MarkdownLite } from '@/components/markdown-lite';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
+import { InlineMarkdown, MarkdownLite } from '@/components/markdown-lite';
 import { appVersion, getBridge } from '@/components/bridge';
-import { dubSession, flushDubDraft, useDubSession } from '@/features/dub/dub-session';
-import { hasActiveAppWork, useAppActivityCount } from '@/lib/app-activity';
+import { useBackendStatus, isBackendReachable } from '@/hooks/use-backend-status';
 import { apiJson, describeError } from '@/lib/api/client';
-import { SettingsRow, SettingsSection } from './settings-layout';
+import { formatBytes, updateErrorTitleKey, updateReleaseUrl } from '@/lib/update-format';
+import { openUpdateRelease, requestUpdateRestart } from '@/lib/update-actions';
+import { channelReleases } from '@/lib/release-list';
+import { SettingsSection } from './settings-layout';
 import type { UpdateChannel, UpdateReleaseInfo, UpdateState } from '../../../../preload/index.d';
+
+// Sections must settle (data, empty or error) rather than load forever when
+// the backend or GitHub is slow or down.
+export const LOAD_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(promise: Promise<T>, ms = LOAD_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
+ * True once a load has stayed pending for `ms`, so its section shows an error
+ * with Retry instead of loading through every retry. `restart` re-arms it.
+ */
+function useLoadDeadline(pending: boolean, ms = LOAD_TIMEOUT_MS) {
+  const [expired, setExpired] = useState(false);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    setExpired(false);
+    if (!pending) return;
+    const timer = setTimeout(() => setExpired(true), ms);
+    return () => clearTimeout(timer);
+  }, [pending, ms, round]);
+  return { expired: pending && expired, restart: () => setRound((value) => value + 1) };
+}
+
+function SectionSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-label={label} className="space-y-2 px-4 py-3.5">
+      <Skeleton className="h-3.5 w-2/3" />
+      <Skeleton className="h-3.5 w-1/3" />
+    </div>
+  );
+}
+
+const UPDATE_CHANNELS = ['stable', 'beta'] as const;
 
 const initial: UpdateState = {
   status: 'unsupported',
   currentVersion: appVersion(),
-  channel: 'stable',
   progress: 0,
 };
-
-interface ModelInstallJobs {
-  jobs: { state: string }[];
-}
 
 interface ChangelogRelease {
   version: string;
@@ -51,52 +101,32 @@ interface BackupState {
   latest?: { path: string; created_at: number; size_bytes: number } | null;
 }
 
-const serverWorkActive = (models?: ModelInstallJobs, batches?: unknown[]) =>
-  Boolean(
-    models?.jobs.some((job) =>
-      ['queued', 'downloading', 'running', 'installing'].includes(job.state),
-    ) || batches?.length,
-  );
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${Math.max(0, Math.round(bytes))} B`;
-}
+// No reason means no desktop bridge: the browser UI, which never self-updates.
+const unsupportedMessageKey = (reason: UpdateState['unsupportedReason']) =>
+  reason === 'development'
+    ? 'settings.updater_development'
+    : reason === 'package-manager'
+      ? 'settings.updater_package_manager'
+      : reason === 'store'
+        ? 'settings.updater_store'
+        : reason === 'no-update-config'
+          ? 'settings.updater_no_config'
+          : 'settings.updater_desktop';
 
 function formatEta(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const remainder = Math.max(0, Math.round(seconds % 60));
+  const { minutes, seconds: remainder } = splitRoundedMinutes(seconds);
   return `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
 export function UpdateSettings() {
   const { t } = useTranslation();
-  const channelLabels = {
-    stable: t('about.channel_stable'),
-    preview: t('about.channel_preview'),
-  } as const;
   const updates = getBridge()?.updates;
   const canListReleases = typeof updates?.listReleases === 'function';
-  const dub = useDubSession();
-  const activityCount = useAppActivityCount();
   const [state, setState] = useState(initial);
   const [action, setAction] = useState(false);
+  const channelGroup = useRef<HTMLDivElement>(null);
+  const refocusChannel = useRef(false);
   const [expandedRelease, setExpandedRelease] = useState<string | null | undefined>(undefined);
-  const watchServerWork = state.status === 'available' || state.status === 'downloaded';
-  const modelInstalls = useQuery({
-    queryKey: ['model-install-jobs'],
-    queryFn: () => apiJson<ModelInstallJobs>('/models/install/status'),
-    enabled: watchServerWork,
-    refetchInterval: 2_000,
-  });
-  const batchJobs = useQuery({
-    queryKey: ['batch-jobs', 'active'],
-    queryFn: () => apiJson<unknown[]>('/batch/jobs?status=active&limit=1'),
-    enabled: watchServerWork,
-    refetchInterval: 3_000,
-  });
   const changelog = useQuery({
     queryKey: ['changelog', 5],
     queryFn: ({ signal }) =>
@@ -105,30 +135,31 @@ export function UpdateSettings() {
       }),
     staleTime: 300_000,
   });
+  const backendUp = isBackendReachable(useBackendStatus().stage);
   const backup = useQuery({
     queryKey: ['db-backup'],
-    queryFn: ({ signal }) => apiJson<BackupState>('/api/settings/db-backup', { signal }),
+    queryFn: () => withTimeout(apiJson<BackupState>('/api/settings/db-backup')),
+    enabled: backendUp,
+    retry: 1,
+    retryDelay: 1_000,
     staleTime: 300_000,
   });
   const releaseHistory = useQuery({
-    queryKey: ['desktop-release-history', state.channel],
-    queryFn: () => updates!.listReleases(state.channel),
+    queryKey: ['desktop-release-history'],
+    queryFn: () => withTimeout(updates!.listReleases()),
     enabled: canListReleases,
+    retry: 1,
+    retryDelay: 1_000,
     staleTime: 15 * 60_000,
   });
-  const releaseRows = (releaseHistory.data || [])
-    .filter((release) => state.channel === 'preview' || !release.prerelease)
-    .slice()
-    .sort((left, right) => right.date.localeCompare(left.date))
-    .map((release) => ({
-      ...release,
-      current: release.version === state.currentVersion,
-    }));
-  const dubBusy = (value: typeof dub) =>
-    Boolean(value.recovery || value.batchProgress) ||
-    !['idle', 'editing', 'done'].includes(value.phase);
-  const busy =
-    activityCount > 0 || dubBusy(dub) || serverWorkActive(modelInstalls.data, batchJobs.data);
+  const backupDeadline = useLoadDeadline(backendUp && backup.isPending);
+  const releasesDeadline = useLoadDeadline(canListReleases && releaseHistory.isPending);
+  // Each channel lists only its own releases; Beta suggests a newer stable instead.
+  const { rows: releaseRows, newerStable } = channelReleases(
+    releaseHistory.data || [],
+    state.channel,
+    state.currentVersion,
+  );
 
   useEffect(() => {
     if (!updates) return;
@@ -146,6 +177,13 @@ export function UpdateSettings() {
     };
   }, [updates]);
 
+  // Controls are disabled while a switch runs, which drops keyboard focus.
+  useEffect(() => {
+    if (action || !refocusChannel.current) return;
+    refocusChannel.current = false;
+    channelGroup.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, [action, state.channel]);
+
   const run = async (operation: () => Promise<UpdateState>) => {
     setAction(true);
     try {
@@ -156,23 +194,17 @@ export function UpdateSettings() {
       setAction(false);
     }
   };
-  const setChannel = (channel: UpdateChannel) => {
-    if (updates && channel !== state.channel) void run(() => updates.setChannel(channel));
-  };
+  const switchChannel = (channel: UpdateChannel) =>
+    updates &&
+    void run(async () => {
+      const next = await updates.setChannel(channel);
+      return next.channel === channel ? updates.check() : next;
+    });
+  // Asks first when work is running (UpdateRestartConfirm).
   const restart = async () => {
     setAction(true);
     try {
-      const [models, batches] = await Promise.all([modelInstalls.refetch(), batchJobs.refetch()]);
-      if (
-        hasActiveAppWork() ||
-        dubBusy(dubSession.state) ||
-        serverWorkActive(models.data, batches.data)
-      ) {
-        toast.info(t('update.busy'));
-        return;
-      }
-      flushDubDraft();
-      await updates?.install();
+      await requestUpdateRestart();
     } catch {
       toast.error(t('update.failed'));
     } finally {
@@ -187,7 +219,7 @@ export function UpdateSettings() {
     ) : state.status === 'available' ? (
       <DownloadIcon className="size-5 text-primary" />
     ) : state.status === 'downloaded' ? (
-      <RotateCwIcon className="size-5 text-primary" />
+      <CheckCircle2Icon className="size-5 text-success" />
     ) : (
       <CheckCircle2Icon className="size-5 text-success" />
     );
@@ -210,7 +242,11 @@ export function UpdateSettings() {
             aria-hidden="true"
           />
           <div className="flex min-w-0 flex-1 items-start gap-3">
-            <span className="relative mt-0.5 shrink-0" aria-hidden="true">
+            <span
+              data-slot="update-status-icon"
+              className="relative mt-0.5 shrink-0"
+              aria-hidden="true"
+            >
               {statusIcon}
             </span>
             <div className="relative min-w-0 flex-1">
@@ -220,7 +256,7 @@ export function UpdateSettings() {
                     ? t('update.ready', { version: state.availableVersion || '' })
                     : t('update.available', { version: state.availableVersion || '' })
                   : state.status === 'unsupported'
-                    ? t('settings.updater_desktop')
+                    ? t(unsupportedMessageKey(state.unsupportedReason))
                     : state.status === 'checking'
                       ? t('update.checking')
                       : state.status === 'downloading'
@@ -228,7 +264,9 @@ export function UpdateSettings() {
                             pct: Math.round(state.progress),
                           })
                         : state.status === 'error'
-                          ? t('update.failed')
+                          ? t(updateErrorTitleKey(state), {
+                              version: state.availableVersion || '',
+                            })
                           : t('updates.up_to_date', {
                               version: state.currentVersion,
                             })}
@@ -262,6 +300,11 @@ export function UpdateSettings() {
                   )}
                 </>
               )}
+              {state.status === 'downloaded' && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t(state.installOnQuit ? 'update.ready_hint_quit' : 'update.ready_hint_restart')}
+                </p>
+              )}
               {state.status === 'error' && state.error && (
                 <details className="mt-2 text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{t('common.more_info')}</summary>
@@ -280,6 +323,20 @@ export function UpdateSettings() {
               >
                 <RefreshCwIcon />
                 {t(state.status === 'error' ? 'update.retry' : 'updates.check_now')}
+              </Button>
+            )}
+            {state.status === 'error' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  void openUpdateRelease(state.availableVersion).catch(() =>
+                    toast.error(t('update.failed')),
+                  )
+                }
+              >
+                <ExternalLinkIcon />
+                {t('update.download_manually')}
               </Button>
             )}
             {state.status === 'error' && (
@@ -305,48 +362,110 @@ export function UpdateSettings() {
               </Button>
             )}
             {state.status === 'downloaded' && (
-              <Button
-                size="sm"
-                disabled={action || busy}
-                title={busy ? t('update.busy') : undefined}
-                onClick={() => void restart()}
-              >
+              <Button size="sm" disabled={action} onClick={() => void restart()}>
                 <RotateCwIcon />
                 {t('update.restart')}
               </Button>
             )}
           </div>
         </div>
+        {state.autoDownload !== undefined && (
+          <div className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <p id="update-auto-download-label" className="text-sm font-medium">
+                {t('update.auto_download')}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t(
+                  state.installOnQuit
+                    ? 'update.auto_download_hint'
+                    : 'update.auto_download_hint_restart',
+                )}
+              </p>
+            </div>
+            <Switch
+              aria-labelledby="update-auto-download-label"
+              checked={state.autoDownload}
+              disabled={action}
+              onCheckedChange={(checked) =>
+                updates && void run(() => updates.setAutoDownload(checked))
+              }
+            />
+          </div>
+        )}
+        {state.channel && (
+          <div className="flex flex-col gap-2 px-4 py-3 @2xl:flex-row @2xl:items-center">
+            <div className="min-w-0 flex-1">
+              <p id="update-channel-label" className="text-sm font-medium">
+                {t('update.channel')}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t('update.channel_current', { channel: t(`update.channel_${state.channel}`) })}
+              </p>
+              {state.channel === 'beta' && (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {t('update.channel_beta_hint')}
+                </p>
+              )}
+            </div>
+            <div
+              ref={channelGroup}
+              role="radiogroup"
+              aria-labelledby="update-channel-label"
+              className="inline-flex shrink-0 rounded-lg border border-border bg-muted/40 p-0.5"
+            >
+              {UPDATE_CHANNELS.map((channel, index) => {
+                const selected = state.channel === channel;
+                const locked =
+                  action || ['checking', 'downloading', 'downloaded'].includes(state.status);
+                return (
+                  <button
+                    key={channel}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-selected={selected || undefined}
+                    tabIndex={selected ? 0 : -1}
+                    disabled={locked}
+                    className={cn(
+                      'inline-flex min-w-20 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed',
+                      // The chosen channel stays legible while switching is
+                      // locked (an update is downloading or ready).
+                      selected
+                        ? 'bg-background text-foreground shadow-sm ring-1 ring-border'
+                        : 'text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:hover:text-muted-foreground',
+                    )}
+                    onClick={() => !selected && switchChannel(channel)}
+                    onKeyDown={(event) => {
+                      const step =
+                        event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                          ? 1
+                          : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                            ? -1
+                            : 0;
+                      if (!step || locked) return;
+                      event.preventDefault();
+                      const next =
+                        UPDATE_CHANNELS[
+                          (index + step + UPDATE_CHANNELS.length) % UPDATE_CHANNELS.length
+                        ];
+                      refocusChannel.current = true;
+                      switchChannel(next);
+                    }}
+                    data-channel={channel}
+                  >
+                    {selected && <CheckIcon className="size-3.5 text-primary" aria-hidden="true" />}
+                    {t(`update.channel_${channel}`)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="flex items-center gap-2 px-4 py-2.5 text-[11px] text-muted-foreground">
           <ShieldCheckIcon className="size-3.5 text-success" aria-hidden="true" />
           {t('update.safety')}
         </div>
-      </SettingsSection>
-
-      <SettingsSection icon={ShieldCheckIcon} title={t('about.update_channel')}>
-        <SettingsRow
-          id="update-channel"
-          title={t('about.update_channel')}
-          description={state.channel === 'preview' ? t('about.channel_preview_hint') : undefined}
-        >
-          {(['stable', 'preview'] as const).map((channel) => (
-            <Button
-              key={channel}
-              size="sm"
-              variant={state.channel === channel ? 'secondary' : 'ghost'}
-              aria-pressed={state.channel === channel}
-              disabled={
-                !updates ||
-                action ||
-                state.status === 'downloading' ||
-                state.status === 'downloaded'
-              }
-              onClick={() => setChannel(channel)}
-            >
-              {channelLabels[channel]}
-            </Button>
-          ))}
-        </SettingsRow>
       </SettingsSection>
 
       {state.notes && (
@@ -364,15 +483,34 @@ export function UpdateSettings() {
       )}
 
       <SettingsSection icon={ShieldCheckIcon} title={t('updates.backup_line')}>
-        <div className="px-4 py-3 text-sm text-muted-foreground">
-          {backup.isPending
-            ? t('common.loading')
-            : backup.data?.available && backup.data.latest
-              ? t('updates.backup_latest', {
-                  when: new Date(backup.data.latest.created_at * 1000).toLocaleString(),
-                })
-              : t('updates.backup_none')}
-        </div>
+        {(backup.isError || backupDeadline.expired) && backendUp ? (
+          <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-muted-foreground">
+            <span>{t('updates.backup_load_error')}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                backupDeadline.restart();
+                void backup.refetch();
+              }}
+            >
+              <RefreshCwIcon />
+              {t('updates.retry_load')}
+            </Button>
+          </div>
+        ) : backendUp && backup.isPending ? (
+          <SectionSkeleton label={t('common.loading')} />
+        ) : (
+          <div className="px-4 py-3 text-sm text-muted-foreground">
+            {!backendUp
+              ? t('updates.backup_needs_runtime')
+              : backup.data?.available && backup.data.latest
+                  ? t('updates.backup_latest', {
+                      when: new Date(backup.data.latest.created_at * 1000).toLocaleString(),
+                    })
+                  : t('updates.backup_none')}
+          </div>
+        )}
       </SettingsSection>
 
       {changelog.data?.available && changelog.data.releases.length > 0 && (
@@ -399,11 +537,7 @@ export function UpdateSettings() {
                     )}
                   </summary>
                   <div className="mt-3 space-y-4 pl-6 text-xs leading-5 text-muted-foreground">
-                    {release.intro && (
-                      <p className="font-medium text-foreground">
-                        {release.intro.replaceAll('**', '')}
-                      </p>
-                    )}
+                    {release.intro && <MarkdownLite text={release.intro} />}
                     {release.sections?.map((section, sectionIndex) => (
                       <section key={`${section.title || 'notes'}-${sectionIndex}`}>
                         {section.title && (
@@ -411,7 +545,9 @@ export function UpdateSettings() {
                         )}
                         <ul className="list-disc space-y-1.5 pl-4">
                           {section.bullets.map((bullet, bulletIndex) => (
-                            <li key={bulletIndex}>{bullet}</li>
+                            <li key={bulletIndex}>
+                              <InlineMarkdown text={bullet} />
+                            </li>
                           ))}
                         </ul>
                       </section>
@@ -426,20 +562,64 @@ export function UpdateSettings() {
 
       {canListReleases && (
         <SettingsSection icon={Clock3Icon} title={t('updates.releases')}>
-          {releaseHistory.isPending ? (
-            <p className="px-4 py-4 text-sm text-muted-foreground">{t('updates.loading')}</p>
-          ) : releaseHistory.isError ? (
-            <div className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-muted-foreground">
-              <span>{t('updates.load_error')}</span>
-              <Button size="sm" variant="ghost" onClick={() => void releaseHistory.refetch()}>
+          {releaseHistory.isError || releasesDeadline.expired ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm text-muted-foreground">
+              <span className="min-w-0 flex-1">{t('updates.load_error')}</span>
+              <a
+                href={updateReleaseUrl()}
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openUpdateRelease().catch(() => toast.error(t('update.failed')));
+                }}
+              >
+                <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                {t('updates.open_releases')}
+              </a>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  releasesDeadline.restart();
+                  void releaseHistory.refetch();
+                }}
+              >
                 <RefreshCwIcon />
                 {t('updates.retry_load')}
               </Button>
             </div>
-          ) : releaseRows.length === 0 ? (
+          ) : releaseHistory.isPending ? (
+            <SectionSkeleton label={t('updates.loading')} />
+          ) : releaseRows.length === 0 && !newerStable ? (
             <p className="px-4 py-4 text-sm text-muted-foreground">{t('updates.none')}</p>
           ) : (
             <div className="divide-y divide-border/50">
+              {newerStable && (
+                <div
+                  data-testid="newer-stable"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-primary/5 px-4 py-3 text-sm"
+                >
+                  <SparklesIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    {t('updates.stable_newer', { version: newerStable.version })}
+                  </span>
+                  {newerStable.current && (
+                    <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      {t('updates.current')}
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      action || ['checking', 'downloading', 'downloaded'].includes(state.status)
+                    }
+                    onClick={() => switchChannel('stable')}
+                  >
+                    {t('updates.switch_to_stable')}
+                  </Button>
+                </div>
+              )}
               {releaseRows.map((release: UpdateReleaseInfo & { current: boolean }) => (
                 <details key={`${release.version}-${release.date}`} className="group px-4 py-3">
                   <summary className="flex cursor-pointer list-none items-center gap-2 text-sm outline-none">
@@ -448,11 +628,6 @@ export function UpdateSettings() {
                     {release.current && (
                       <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-medium text-primary">
                         {t('updates.current')}
-                      </span>
-                    )}
-                    {release.prerelease && (
-                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {t('updates.prerelease')}
                       </span>
                     )}
                     <time className="ml-auto text-xs text-muted-foreground">

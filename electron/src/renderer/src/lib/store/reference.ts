@@ -1,3 +1,4 @@
+import type { Profile } from '@/lib/api/types';
 import { Store } from '@tanstack/store';
 import { useStore } from '@tanstack/react-store';
 import { CLONE_MAX_SECONDS, REF_HARD_MAX_SECONDS } from '@/lib/api/generate';
@@ -19,7 +20,7 @@ export interface SetReferenceResult {
   /** False when the clip was rejected (longer than REF_HARD_MAX_SECONDS). */
   ok: boolean;
   durationSeconds: number | null;
-  /** Longer than CLONE_MAX_SECONDS: accepted, but the UI should suggest trimming. */
+  /** Longer than the CLONE_MAX_SECONDS recommendation: accepted; the UI says what the engine uses. */
   tooLong: boolean;
 }
 
@@ -61,15 +62,46 @@ export function setReferenceUri(uri: string, mime: string): void {
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash)
     throw new Error('Use a public HTTP(S) audio URL without credentials or fragments');
   latestPick += 1;
-  patchCloneSettings({ selectedProfileId: null, refText: '', instruct: '', language: 'Auto', denoise: false });
+  patchCloneSettings({
+    selectedProfileId: null,
+    refText: '',
+    instruct: '',
+    denoise: false,
+  });
   replaceState({ ...EMPTY, sourceUri: uri.trim(), sourceMime: mime });
+}
+
+/** Reference identity is independent of the script's output language. */
+export function selectCloneProfile(
+  profile: Pick<
+    Profile,
+    | 'id'
+    | 'ref_text'
+    | 'instruct'
+    | 'language'
+    | 'ref_audio_uri'
+    | 'nimi_voice_asset_id'
+    | 'locked_nimi_voice_asset_id'
+  >,
+): void {
+  clearReference();
+  patchCloneSettings({
+    selectedProfileId: profile.id,
+    refText: profile.ref_text ?? '',
+    instruct: profile.instruct ?? '',
+    ...(profile.ref_audio_uri ||
+    profile.nimi_voice_asset_id ||
+    profile.locked_nimi_voice_asset_id
+      ? { denoise: false }
+      : {}),
+  });
 }
 
 /**
  * Set (or clear) the reference clip. Probes the duration first: clips over
- * REF_HARD_MAX_SECONDS are rejected outright (the engine cannot use them
- * without a transcript); clips over CLONE_MAX_SECONDS are accepted with
- * `tooLong` so the caller can nudge the user to trim. Picking a file
+ * REF_HARD_MAX_SECONDS are rejected outright (automatic passage selection
+ * stops there); clips over CLONE_MAX_SECONDS are accepted with `tooLong`, and
+ * the engine keeps as much of them as it can use (#2281). Picking a file
  * deselects any saved voice — exactly one of the two feeds `/generate`.
  */
 export async function setReferenceFile(file: File | null, source?: { uri: string; mime: string }): Promise<SetReferenceResult> {
@@ -92,13 +124,12 @@ export async function setReferenceFile(file: File | null, source?: { uri: string
   const tooLong = durationSeconds !== null && durationSeconds > CLONE_MAX_SECONDS;
   if (!superseded) {
     // A new raw recording/upload is a new voice identity. Do not silently
-    // carry the previous saved profile's transcript, language or delivery
-    // direction into it.
+    // carry the previous saved profile's transcript or delivery direction into
+    // it. Output language belongs to the script and must survive voice changes.
     patchCloneSettings({
       selectedProfileId: null,
       refText: '',
       instruct: '',
-      language: 'Auto',
       ...(source ? { denoise: false } : {}),
     });
     replaceState({ file, durationSeconds, objectUrl: createObjectUrl(file),

@@ -6,10 +6,9 @@ AttributeError inside the ``ml_imports`` startup phase, and a failure there
 takes the whole backend with it: the desktop app sits on "starting backend"
 forever and /health stays 503.
 
-The group that hits this is not hypothetical. RTX 50-series (Blackwell, sm_120)
-cards have no kernels in the pinned torch 2.8.0, so those users must move to
-torch 2.9.x, which brings torchaudio 2.9 with it. Being forced to upgrade and
-then crashing on a line that does nothing is the whole bug.
+The failure only exists on a newer torchaudio than the one the test environment
+pins, so no runtime check can catch it here; the guard has to be proven by
+reading the source instead.
 
 Checked at the source level because reproducing it needs a real torchaudio 2.9
 in the environment, which the pinned test env does not have. Guarding the

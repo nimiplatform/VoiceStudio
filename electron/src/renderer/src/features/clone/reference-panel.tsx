@@ -1,27 +1,23 @@
-import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
-import { Link } from '@tanstack/react-router';
-import SearchableSelect from '../../../../../../frontend/src/components/SearchableSelect';
-import { RecordingInputs } from '@/components/recording-inputs';
-import { AgentFixButton } from '@/components/agent-fix-button';
+import SearchableSelect from '@shared/components/SearchableSelect';
 import type { useReferenceTranscript } from '@/hooks/use-reference-transcript';
-import { profileAudioUrl, apiFetch } from '@/lib/api/client';
+import { useReferenceAsrInstall } from '@/hooks/use-reference-asr-install';
+import { InstallProgress } from '@/components/model-install-progress';
+import { apiFetch, profileAudioUrl } from '@/lib/api/client';
 import { PortraitSearch } from './portrait-search';
 import { ProfileImageEditor } from './profile-image-editor';
-import { ProfileAvatar } from '@/components/profile-avatar';
+import { ProfilePhoto } from './profile-photo';
 import { useForm } from '@tanstack/react-form';
 import {
   ChevronDownIcon,
+  DownloadIcon,
   FileAudioIcon,
   LoaderCircleIcon,
-  MicIcon,
+  PencilIcon,
   SaveIcon,
-  SparklesIcon,
-  SquareIcon,
-  UploadCloudIcon,
   XIcon,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { WaveformPlayer } from '@/components/waveform-player';
@@ -31,106 +27,67 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useProfiles, useCreateCloneProfile } from '@/hooks/use-profiles';
-import { useRecording } from '@/hooks/use-recording';
-import { CLONE_MAX_SECONDS, REF_HARD_MAX_SECONDS } from '@/lib/api/generate';
-import { patchCloneSettings, setCloneSetting, useCloneSetting } from '@/lib/store/clone-settings';
-import { clearReference, setReferenceFile, setReferenceUri, useReference } from '@/lib/store/reference';
+import { setCloneSetting, useCloneSetting } from '@/lib/store/clone-settings';
+import {
+  clearReference,
+  selectCloneProfile,
+  setReferenceFile,
+  setReferenceUri,
+  useReference,
+} from '@/lib/store/reference';
+import { setWorkspace } from '@/lib/store/workspace';
 import { cn } from '@/lib/utils';
-
-const ACCEPT = 'audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.webm';
-const AUDIO_EXT = /\.(mp3|wav|m4a|flac|ogg|aac|webm)$/i;
-const LEVEL_THRESHOLD = 0.025;
-
-function isAudioFile(file: File): boolean {
-  return file.type.startsWith('audio/') || AUDIO_EXT.test(file.name);
-}
-
-type IngestFn = (file: File | null) => Promise<void>;
-
-/** Validate + load a reference clip, surfacing the length checks as toasts. */
-function useIngest(): IngestFn {
-  const { t } = useTranslation();
-  return async (file) => {
-    if (!file) return;
-    if (!isAudioFile(file)) {
-      toast.error(t('clone.unsupported_audio'));
-      return;
-    }
-    const result = await setReferenceFile(file);
-    const duration = Math.round(result.durationSeconds ?? 0);
-    if (!result.ok) {
-      toast.error(t('tts_errors.too_long', { duration, max: REF_HARD_MAX_SECONDS }));
-    } else if (result.tooLong) {
-      toast.warning(t('tts_errors.trim_hint', { duration, max: CLONE_MAX_SECONDS }));
-    }
-  };
-}
-
-function UploadZone() {
-  const { t } = useTranslation();
-  const ingestFile = useIngest();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
-  const id = useId();
-
-  const onDrop = (event: DragEvent<HTMLLabelElement>) => {
-    event.preventDefault();
-    setDragging(false);
-    void ingestFile(event.dataTransfer.files[0] ?? null);
-  };
-
-  return (
-    <div>
-      <WorkspaceFileInput workspaceKey="clone/reference"
-        ref={inputRef}
-        id={id}
-        type="file"
-        accept={ACCEPT}
-        className="sr-only"
-        onChange={(event) => {
-          void ingestFile(event.target.files?.[0] ?? null);
-          event.target.value = '';
-        }}
-      />
-      <label
-        htmlFor={id}
-        className={cn(
-          'flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed bg-muted/30 px-4 py-6 text-center transition-colors hover:border-primary/60 hover:bg-muted/50 focus-within:ring-3 focus-within:ring-ring/50',
-          dragging && 'border-primary bg-primary/10',
-        )}
-        onDragOver={(event) => {
-          event.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-      >
-        <UploadCloudIcon className="size-6 text-muted-foreground" aria-hidden="true" />
-        <span className="text-[length:var(--text-label)] font-medium text-muted-foreground">
-          {t('clone.drop_audio')}
-        </span>
-      </label>
-    </div>
-  );
-}
+import { ReferenceSourcePicker, ReferenceUsageNote } from './reference-input';
+import { FOCUS_TRANSCRIPT_EVENT } from './add-transcript-button';
 
 function UrlZone() {
   const { t } = useTranslation();
   const [uri, setUri] = useState('');
   const [mime, setMime] = useState('audio/wav');
-  return <div className="space-y-3 rounded-lg bg-muted/30 p-3">
-    <Label htmlFor="reference-url">{t('nimi.referenceUrl')}</Label>
-    <Input id="reference-url" type="url" value={uri} onChange={(event) => setUri(event.target.value)} />
-    <SearchableSelect value={mime} onChange={setMime} ariaLabel={t('audiobook.format')} menuPortal
-      options={[{ value: 'audio/wav', label: 'WAV' }, { value: 'audio/mpeg', label: 'MP3' }, { value: 'audio/mp4', label: 'M4A' }, { value: 'audio/flac', label: 'FLAC' }, { value: 'audio/ogg', label: 'OGG' }]} />
-    <p className="text-xs text-muted-foreground">{t('nimi.referenceUrlHint')}</p>
-    <Button disabled={!uri.trim()} onClick={() => {
-      try { setReferenceUri(uri, mime); }
-      catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
-    }}>{t('gallery.import')}</Button>
-  </div>;
+  return (
+    <details className="rounded-lg bg-muted/30 p-3">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+        {t('nimi.referenceUrl')}
+      </summary>
+      <div className="mt-3 space-y-3">
+        <Label htmlFor="reference-url">{t('nimi.referenceUrl')}</Label>
+        <Input
+          id="reference-url"
+          type="url"
+          value={uri}
+          onChange={(event) => setUri(event.target.value)}
+        />
+        <SearchableSelect
+          value={mime}
+          onChange={setMime}
+          ariaLabel={t('audiobook.format')}
+          menuPortal
+          options={[
+            { value: 'audio/wav', label: 'WAV' },
+            { value: 'audio/mpeg', label: 'MP3' },
+            { value: 'audio/mp4', label: 'M4A' },
+            { value: 'audio/flac', label: 'FLAC' },
+            { value: 'audio/ogg', label: 'OGG' },
+          ]}
+        />
+        <p className="text-xs text-muted-foreground">{t('nimi.referenceUrlHint')}</p>
+        <Button
+          type="button"
+          disabled={!uri.trim()}
+          onClick={() => {
+            try {
+              setReferenceUri(uri, mime);
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : String(error));
+            }
+          }}
+        >
+          {t('gallery.import')}
+        </Button>
+      </div>
+    </details>
+  );
 }
 
 function UrlReference({ uri }: { uri: string }) {
@@ -140,7 +97,12 @@ function UrlReference({ uri }: { uri: string }) {
   const [error, setError] = useState('');
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
   const importUrl = async () => {
     const request = new AbortController();
     controller.current = request;
@@ -149,8 +111,10 @@ function UrlReference({ uri }: { uri: string }) {
     try {
       const source = uri.trim();
       const response = await apiFetch('/reference/import-url', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: source }), signal: request.signal,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: source }),
+        signal: request.signal,
       });
       const blob = await response.blob();
       if (request.signal.aborted) return;
@@ -158,103 +122,30 @@ function UrlReference({ uri }: { uri: string }) {
     } catch (error) {
       if (!request.signal.aborted) setError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (controller.current === request) { controller.current = null; setBusy(false); }
+      if (controller.current === request) {
+        controller.current = null;
+        setBusy(false);
+      }
     }
   };
-  return <div className="space-y-3 rounded-lg bg-muted/30 p-3">
-    <p className="break-all text-xs">{t('nimi.referenceUrl')}: {uri}</p>
-    <p className="text-xs text-muted-foreground">{t('nimi.referenceUrlHint')}</p>
-    {preview ? <WaveformPlayer src={preview} source="public-reference" height={40} compact /> :
-      <Button disabled={busy} onClick={() => void importUrl()}>{busy ? t('preferences.loading') : t('nimi.referencePreview')}</Button>}
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-  </div>;
-}
-
-function RecordZone() {
-  const { t } = useTranslation();
-  const ingestFile = useIngest();
-  const rec = useRecording((file) => void ingestFile(file));
-  const hasSignal = rec.level >= LEVEL_THRESHOLD;
-  let micButton;
-  if (rec.isStarting || rec.isCleaning) {
-    micButton = (
-      <div
-        className="flex size-24 flex-col items-center justify-center gap-1.5 rounded-full bg-muted text-[length:var(--text-label)] font-medium text-muted-foreground"
-        role="status"
-        aria-live="polite"
-      >
-        {rec.isStarting ? (
-          <LoaderCircleIcon className="size-5 animate-spin motion-reduce:animate-none" />
-        ) : (
-          <SparklesIcon className="size-5 animate-pulse motion-reduce:animate-none" />
-        )}
-        {rec.isStarting ? t('clone.starting_recording') : t('clone.cleaning')}
-      </div>
-    );
-  } else if (rec.isRecording) {
-    micButton = (
-      <button
-        type="button"
-        onClick={() => rec.stop()}
-        aria-label={t('clone.stop_recording')}
-        className="relative flex size-24 flex-col items-center justify-center gap-1.5 rounded-full border-2 border-destructive bg-destructive/10 text-[length:var(--text-label)] font-semibold text-destructive outline-none focus-visible:ring-3 focus-visible:ring-destructive/40"
-      >
-        <span
-          className="absolute inset-0 rounded-full border-2 border-destructive/60 animate-ping motion-reduce:animate-none"
-          aria-hidden="true"
-        />
-        <SquareIcon className="size-5 fill-current" />
-        <span className="tabular-nums">{rec.seconds}s</span>
-      </button>
-    );
-  } else {
-    micButton = (
-      <button
-        type="button"
-        onClick={() => void rec.start()}
-        className="flex size-24 flex-col items-center justify-center gap-1.5 rounded-full bg-muted text-[length:var(--text-label)] font-medium text-muted-foreground transition-colors outline-none hover:bg-destructive/10 hover:text-destructive focus-visible:ring-3 focus-visible:ring-ring/50"
-      >
-        <MicIcon className="size-5" />
-        {t('clone.record')}
-      </button>
-    );
-  }
-
   return (
-    <div className="flex flex-col gap-4 rounded-lg bg-muted/30 p-4">
-      <div className="flex justify-center py-2">{micButton}</div>
-      <RecordingInputs rec={rec} />
-      {rec.isRecording ? (
-        <div
-          className="flex items-center gap-2 text-[length:var(--text-label)]"
-          role="status"
-          aria-live="polite"
-        >
-          <span
-            className={cn(
-              'size-2 shrink-0 rounded-full',
-              hasSignal ? 'bg-success' : 'bg-muted-foreground',
-            )}
-            aria-hidden="true"
-          />
-          <div
-            className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
-            role="meter"
-            aria-label={t('recording.input_level')}
-            aria-valuemin={0}
-            aria-valuemax={1}
-            aria-valuenow={Number(rec.level.toFixed(3))}
-          >
-            <div
-              className="h-full rounded-full bg-success transition-[width] duration-75 motion-reduce:transition-none"
-              style={{ width: `${Math.min(100, Math.round(rec.level * 100))}%` }}
-            />
-          </div>
-          <span className={hasSignal ? 'text-success' : 'text-muted-foreground'}>
-            {hasSignal ? t('recording.input_detected') : t('recording.no_input_detected')}
-          </span>
-        </div>
-      ) : null}
+    <div className="space-y-3 rounded-lg bg-muted/30 p-3">
+      <p className="break-all text-xs">
+        {t('nimi.referenceUrl')}: {uri}
+      </p>
+      <p className="text-xs text-muted-foreground">{t('nimi.referenceUrlHint')}</p>
+      {preview ? (
+        <WaveformPlayer src={preview} source="public-reference" height={40} compact />
+      ) : (
+        <Button type="button" disabled={busy} onClick={() => void importUrl()}>
+          {busy ? t('preferences.loading') : t('nimi.referencePreview')}
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -323,14 +214,7 @@ export function SaveProfileForm({
           // A saved profile becomes the one identity source. Release the raw
           // upload and keep metadata returned by the server, including its
           // best-effort local ASR transcript when the draft was blank.
-          clearReference();
-          patchCloneSettings({
-            selectedProfileId: created.id,
-            refText: created.ref_text ?? '',
-            instruct: created.instruct ?? '',
-            language: created.language || 'Auto',
-            ...(created.nimi_voice_asset_id || created.ref_audio_uri ? { denoise: false } : {}),
-          });
+          selectCloneProfile(created);
         }
         onDone();
       } catch {
@@ -362,10 +246,13 @@ export function SaveProfileForm({
             const invalid = field.state.meta.isTouched && errors.length > 0;
             return (
               <div className="flex items-center gap-4">
-                <ProfileAvatar
+                <ProfilePhoto
                   name={field.state.value}
                   imageUrl={imageUrl}
-                  className="size-14 text-lg"
+                  onFile={setImage}
+                  label={t('profileIdentity.upload_image')}
+                  workspaceKey={profileDraftKey + '/image'}
+                  className="size-16 text-lg"
                 />
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <Label htmlFor={nameId}>{t('clone.profile_name')}</Label>
@@ -394,22 +281,15 @@ export function SaveProfileForm({
             );
           }}
         </form.Field>
-        <Label className="cursor-pointer self-start text-sm text-muted-foreground hover:text-foreground">
-          {t('profileIdentity.upload_image')}
-          <WorkspaceFileInput workspaceKey={profileDraftKey + '/image'}
-            type="file"
-            className="sr-only"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(event) => {
-              const selected = event.target.files?.[0];
-              if (selected) {
-                if (selected.size > 5 * 1024 * 1024) toast.error(t('profileIdentity.image_limit'));
-                else setImage(selected);
-              }
-              event.target.value = '';
-            }}
-          />
-        </Label>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>{t('cloneFlow.photo_hint')}</span>
+          {image && (
+            <Button type="button" variant="ghost" size="xs" onClick={() => setImage(undefined)}>
+              <XIcon data-icon="inline-start" />
+              {t('cloneFlow.remove_photo')}
+            </Button>
+          )}
+        </div>
         <form.Subscribe selector={(state) => state.values.name}>
           {(name) => <PortraitSearch name={name} onSelect={setImage} />}
         </form.Subscribe>
@@ -441,6 +321,47 @@ export function SaveProfileForm({
   );
 }
 
+function ReferenceAsrInstall({
+  model,
+  onInstalled,
+}: {
+  model: NonNullable<ReturnType<typeof useReferenceTranscript>['recommended']>;
+  onInstalled: () => void;
+}) {
+  const { t } = useTranslation();
+  const install = useReferenceAsrInstall(model.repo_id, onInstalled);
+  return (
+    <div className="space-y-2">
+      {!install.installing && install.view?.stage !== 'failed' && (
+        <Button
+          type="button"
+          size="sm"
+          disabled={install.busy}
+          onClick={() => void install.start()}
+        >
+          <DownloadIcon />
+          {t('referenceAsr.install', { label: model.label, size: model.size_gb })}
+        </Button>
+      )}
+      {install.view && install.view.stage !== 'ready' && (
+        <InstallProgress
+          view={install.view}
+          name={model.label}
+          busy={install.busy}
+          onCancel={() => void install.cancel()}
+          onRetry={() => void install.retry()}
+          onDismiss={install.view.stage === 'failed' ? install.dismiss : undefined}
+        />
+      )}
+      {install.installing && (
+        <p className="text-xs text-muted-foreground">
+          {t('referenceAsr.installing', { label: model.label })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function OptionalDetails({
   transcription,
 }: {
@@ -460,6 +381,15 @@ export function OptionalDetails({
       setOpen(true);
   }, [refText, transcription?.state]);
   const transcriptId = useId();
+  useEffect(() => {
+    const focus = () => {
+      setOpen(true);
+      // The box mounts with the opened panel, so focus it on the next frame.
+      requestAnimationFrame(() => document.getElementById(transcriptId)?.focus());
+    };
+    window.addEventListener(FOCUS_TRANSCRIPT_EVENT, focus);
+    return () => window.removeEventListener(FOCUS_TRANSCRIPT_EVENT, focus);
+  }, [transcriptId]);
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="rounded-lg bg-muted/30">
       <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-[length:var(--text-label)] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -501,16 +431,22 @@ export function OptionalDetails({
             {transcription?.state === 'unavailable' && (
               <div className="space-y-1 text-xs text-muted-foreground">
                 <p>{t('asr_missing.message')}</p>
+                {transcription.recommended && (
+                  <ReferenceAsrInstall
+                    model={transcription.recommended}
+                    onInstalled={transcription.retry}
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-2">
-                  <AgentFixButton request="Restore local reference-audio transcription. Install and activate the best compatible ASR model through VoiceStudio, preserve the uploaded reference and manual transcript, then verify automatic transcription is ready to retry." />
                   <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
-                    nativeButton={false}
-                    render={<Link to="/settings/models/$family" params={{ family: 'asr' }} />}
+                    onClick={() => {
+                      window.location.hash = '#/settings/models';
+                    }}
                   >
-                    <MicIcon />
-                    {t('engineSidebar.asr')} · {t('modelSettings.models')}
+                    {t('nimi.configuration')}
                   </Button>
                 </div>
               </div>
@@ -541,7 +477,6 @@ export function ReferencePanel({
   const reference = useReference();
   const profiles = useProfiles();
   const selectedProfileId = useCloneSetting('selectedProfileId');
-  const [mode, setMode] = useState<'upload' | 'record' | 'url'>('upload');
   const [saving, setSaving] = useRemoteUiDraft('clone/saving', false);
 
   const profile =
@@ -549,49 +484,42 @@ export function ReferencePanel({
       ? (profiles.data?.find((p) => p.id === selectedProfileId) ?? null)
       : null;
   const file = profile || setup ? null : reference.file;
-  const sourceUri = profile ? (profile.is_locked ? undefined : profile.ref_audio_uri) : setup ? undefined : reference.sourceUri;
+  const sourceUri = profile
+    ? profile.is_locked
+      ? undefined
+      : profile.ref_audio_uri
+    : setup
+      ? undefined
+      : reference.sourceUri;
   const hasReference = Boolean(profile || file || sourceUri);
 
   return (
     <Card size="sm" className="rounded-none bg-transparent py-0 ring-0">
       <CardContent className="flex flex-col gap-3 px-0 [container-type:inline-size]">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        {!hasReference && (
           <div className="flex flex-col gap-0.5">
-            {!hasReference && (
-              <span className="text-[length:var(--text-label)] text-muted-foreground">
-                {t('clone.reference_hint')}
-              </span>
-            )}
+            <span className="text-[length:var(--text-label)] text-muted-foreground">
+              {t('clone.reference_hint')}
+            </span>
           </div>
-          {!hasReference ? (
-            <Tabs
-              value={mode}
-              onValueChange={(value) => {
-                if (value === 'upload' || value === 'record' || value === 'url') setMode(value);
-              }}
-            >
-              <TabsList aria-label={t('clone.reference_audio')}>
-                <TabsTrigger value="url">{t('nimi.referenceUrl')}</TabsTrigger>
-                <TabsTrigger value="upload">
-                  <UploadCloudIcon data-icon="inline-start" />
-                  {t('clone.upload_audio')}
-                </TabsTrigger>
-                <TabsTrigger value="record">
-                  <MicIcon data-icon="inline-start" />
-                  {t('clone.record')}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          ) : null}
-        </div>
+        )}
 
-        {!hasReference && mode === 'upload' ? <UploadZone /> : null}
-        {!hasReference && mode === 'record' ? <RecordZone /> : null}
-        {!hasReference && mode === 'url' ? <UrlZone /> : null}
-        {sourceUri && <>
-          <UrlReference key={sourceUri} uri={sourceUri} />
-          {!profile && <Button variant="ghost" onClick={clearReference}>{t('clone.clear')}</Button>}
-        </>}
+        {!hasReference ? (
+          <>
+            <ReferenceSourcePicker />
+            <UrlZone />
+          </>
+        ) : null}
+        {sourceUri && (
+          <>
+            <UrlReference key={sourceUri} uri={sourceUri} />
+            {!profile && (
+              <Button variant="ghost" onClick={clearReference}>
+                {t('clone.clear')}
+              </Button>
+            )}
+          </>
+        )}
 
         {file ? (
           <div className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3">
@@ -623,7 +551,12 @@ export function ReferencePanel({
                 compact
               />
             ) : null}
-            {reference.sourceUri && <p className="break-all text-xs text-muted-foreground">{t('nimi.referenceUrl')}: {reference.sourceUri}</p>}
+            {reference.sourceUri && (
+              <p className="break-all text-xs text-muted-foreground">
+                {t('nimi.referenceUrl')}: {reference.sourceUri}
+              </p>
+            )}
+            <ReferenceUsageNote durationSeconds={reference.durationSeconds} />
           </div>
         ) : null}
 
@@ -632,12 +565,22 @@ export function ReferencePanel({
             <ProfileImageEditor profile={profile} />
             {(profile.ref_audio_path || profile.locked_audio_path) && (
               <WaveformPlayer
-                key={profile.id}
-                src={profileAudioUrl(profile.id)}
+                key={profile.audio_url ?? profile.id}
+                src={profileAudioUrl(profile.id, profile.audio_url)}
                 source="profile-reference"
                 height={56}
               />
             )}
+            <div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setWorkspace({ editingProfileId: profile.id, panel: null })}
+              >
+                <PencilIcon data-icon="inline-start" />
+                {t('clone.edit_voice')}
+              </Button>
+            </div>
           </>
         ) : null}
 

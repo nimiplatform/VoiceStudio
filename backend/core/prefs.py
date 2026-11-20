@@ -11,6 +11,7 @@ explicit override that the UI cannot silently undo.
 """
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -33,14 +34,24 @@ _PREFS_PATH = os.path.join(DATA_DIR, "prefs.json")
 _MUTATE_LOCK = threading.RLock()
 
 
-def _load() -> dict:
+def _load(*, strict: bool = False) -> dict:
     try:
         with open(_PREFS_PATH, "r", encoding="utf-8") as f:
-            return json.load(f) or {}
+            value = json.load(f)
+            return value if isinstance(value, dict) else {}
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
+    except (UnicodeError, RecursionError) as e:
+        if strict:
+            # The file may be readable by another tool/version. A mutation
+            # must not replace undecodable or unbounded existing preferences.
+            raise OSError(errno.EILSEQ, "Preferences could not be decoded") from e
+        return {}
     except Exception as e:
-        logger.warning("prefs.json unreadable (%s); treating as empty", e)
+        if strict:
+            # Mutation must not replace unread existing settings with defaults.
+            raise
+        logger.warning("prefs.json unreadable (%s); treating as empty", type(e).__name__)
         return {}
 
 
@@ -64,34 +75,42 @@ def _save(data: dict) -> None:
         raise
 
 
+def _announce(key: str) -> None:
+    from core import change_hooks  # imported late: prefs loads before everything else
+
+    change_hooks.notify("prefs", key)
+
+
 def get(key: str, default: Any = None) -> Any:
     return _load().get(key, default)
 
 
 def set_(key: str, value: Any) -> None:
     with _MUTATE_LOCK:
-        data = _load()
+        data = _load(strict=True)
         data[key] = value
         _save(data)
+    _announce(key)
 
 
 def update_mapping(key: str, changes: dict, *, replace: bool = False) -> None:
     """Atomically update one preference object without losing concurrent edits."""
     with _MUTATE_LOCK:
-        data = _load()
+        data = _load(strict=True)
         current = data.get(key)
         value = dict(current) if isinstance(current, dict) and not replace else {}
         value.update(changes)
         data[key] = value
         _save(data)
+    _announce(key)
 
 
 def delete(key: str) -> None:
-    """Remove *key* from prefs.json if present."""
     with _MUTATE_LOCK:
-        data = _load()
+        data = _load(strict=True)
         data.pop(key, None)
         _save(data)
+    _announce(key)
 
 
 def resolve(key: str, *, env: Optional[str] = None, default: Any = None) -> Any:
@@ -129,6 +148,12 @@ def resolve(key: str, *, env: Optional[str] = None, default: Any = None) -> Any:
 _EXTERNALLY_PROVIDED: frozenset[str] = frozenset()
 
 
+# Ports older versions persisted although the process that binds them never
+# reads prefs.json. Restoring one made the backend report a port it was not
+# listening on (Settings → Sharing, LAN share and Tailscale targets).
+UNRESTORED_ENV_KEYS = frozenset({"OMNIVOICE_PORT", "OMNIVOICE_UI_PORT"})
+
+
 def restore_env(data: dict) -> None:
     """Restore ``env.*`` prefs into ``os.environ`` (startup only).
 
@@ -139,10 +164,34 @@ def restore_env(data: dict) -> None:
     """
     global _EXTERNALLY_PROVIDED
     _EXTERNALLY_PROVIDED = frozenset(os.environ.keys())
+    from services.translation_apis import SECRET_ENV_KEYS
+    from services import settings_store
+    # Ordinary settings must restore even if the encrypted store is unavailable.
     for k, v in data.items():
-        if not k.startswith("env.") or not v:
+        if not k.startswith("env.") or not v or k[len("env."):] in SECRET_ENV_KEYS:
+            continue
+        if k[len("env."):] in UNRESTORED_ENV_KEYS:
             continue
         os.environ.setdefault(k[len("env."):], str(v))
+    for key in SECRET_ENV_KEYS:
+        legacy = data.get("env." + key)
+        saved = None
+        try:
+            saved = settings_store.get_secret("translation_env." + key)
+            if legacy and not saved:
+                settings_store.set_secret("translation_env." + key, str(legacy))
+                saved = str(legacy)
+            if saved:
+                os.environ.setdefault(key, saved)
+            if legacy:
+                delete("env." + key)
+        except Exception:
+            # Keep legacy values usable for this launch and retry migration on
+            # the next start; never delete the only copy after a failed save.
+            if saved or legacy:
+                os.environ.setdefault(key, str(saved or legacy))
+            logger.warning("Could not restore an encrypted preference; other settings are unaffected")
+
 
 
 def is_env_shadowed(key: str) -> bool:

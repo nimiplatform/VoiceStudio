@@ -1,31 +1,146 @@
+import { generateAbortMs } from '@shared/utils/generateBudget';
+import { generationFailureMessage } from '@shared/utils/generationFailureMessage.ts';
+import i18next from 'i18next';
+import { languageRejectionMessage } from '@shared/utils/languageRejection.ts';
+import { announceModelLicenceRequired } from '@/features/settings/model-license-contract';
 import { ApiError, apiFetch, isAbortError } from './client';
-import type { CloneGenerateInput, GenerateResult } from './types';
+import {
+  generateBudgetPending,
+  generateBudgetSettled,
+  reportedGenerateBudget,
+} from './generate-budget';
+import type { CloneGenerateInput, EnginesResponse, GenerateResult } from './types';
+import { queryClient, queryKeys } from '@/lib/query';
 import { beginAppActivity } from '@/lib/app-activity';
 import { createStreamingPreview } from '@/lib/audio/streaming-preview';
 
-/** Above this, cloning quality degrades — the UI suggests trimming. */
+/** Upper end of the recommended 5–15 s reference; longer clips get an engine-aware note. */
 export const CLONE_MAX_SECONDS = 15;
-/** Above this, the engine refuses the clip without a transcript — rejected outright. */
-export const REF_HARD_MAX_SECONDS = 75;
 /**
- * Client-side abort backstop. The first /generate may cold-load the model;
- * the backend bounds that itself and returns a descriptive error, so this sits
- * just above its load timeout to make sure the UI never spins forever if the
- * backend goes silent.
+ * Hard cap. OmniVoice's automatic passage selection examines at most five 15 s
+ * windows (omnivoice/utils/audio.py CLONE_REF_MAX_WINDOWS) — rejected outright.
  */
-export const GENERATE_ABORT_MS = 21 * 60 * 1000;
+export const REF_HARD_MAX_SECONDS = 75;
+
+// ── Instruct whitelist (legacy tag-only engines) ──────────────────────────
+const CATEGORIES: Readonly<Record<string, readonly string[]>> = {
+  Gender: ['male', 'female'],
+  Age: ['child', 'teenager', 'young adult', 'middle-aged', 'elderly'],
+  Pitch: ['very low pitch', 'low pitch', 'moderate pitch', 'high pitch', 'very high pitch'],
+  Style: ['whisper'],
+  EnglishAccent: [
+    'american accent',
+    'british accent',
+    'australian accent',
+    'canadian accent',
+    'indian accent',
+    'chinese accent',
+    'korean accent',
+    'japanese accent',
+    'portuguese accent',
+    'russian accent',
+  ],
+  ChineseDialect: [
+    '\u6CB3\u5357\u8BDD',
+    '\u9655\u897F\u8BDD',
+    '\u56DB\u5DDD\u8BDD',
+    '\u8D35\u5DDE\u8BDD',
+    '\u4E91\u5357\u8BDD',
+    '\u6842\u6797\u8BDD',
+    '\u6D4E\u5357\u8BDD',
+    '\u77F3\u5BB6\u5E84\u8BDD',
+    '\u7518\u8083\u8BDD',
+    '\u5B81\u590F\u8BDD',
+    '\u9752\u5C9B\u8BDD',
+    '\u4E1C\u5317\u8BDD',
+  ],
+};
+
+const EXCLUSIVE_GROUPS: Readonly<Record<string, string>> = {
+  EnglishAccent: 'accent_dialect',
+  ChineseDialect: 'accent_dialect',
+};
+
+const TAG_TO_CATEGORY: ReadonlyMap<string, string> = new Map(
+  Object.entries(CATEGORIES).flatMap(([category, tags]) =>
+    tags.map((tag) => [tag.toLowerCase(), category] as const),
+  ),
+);
+
+function groupOf(category: string): string {
+  return EXCLUSIVE_GROUPS[category] ?? category;
+}
+
+const ITEM_SEPARATOR = /[,\uFF0C]/;
+
+export interface SanitizedInstruct {
+  instruct: string;
+  unsupported: string[];
+  duplicates: string[];
+  conflicts: string[];
+}
+
+export function sanitizeInstruct(free: string): SanitizedInstruct {
+  const byCategory = new Map<string, string>();
+  const claimedGroups = new Set<string>();
+  const unsupported: string[] = [];
+  const duplicates: string[] = [];
+  const conflicts: string[] = [];
+
+  for (const raw of String(free ?? '').split(ITEM_SEPARATOR)) {
+    const item = raw.trim();
+    if (!item) continue;
+    const normalized = item.toLowerCase();
+    const category = TAG_TO_CATEGORY.get(normalized);
+    if (!category) {
+      unsupported.push(item);
+    } else if (byCategory.has(category)) {
+      duplicates.push(item);
+    } else if (claimedGroups.has(groupOf(category))) {
+      conflicts.push(item);
+    } else {
+      byCategory.set(category, normalized);
+      claimedGroups.add(groupOf(category));
+    }
+  }
+
+  return { instruct: [...byCategory.values()].join(', '), unsupported, duplicates, conflicts };
+}
+
+/** The `instruct` field to send, or '' for none. Nimi voices preserve free-form descriptions by default. */
+function instructField(input: CloneGenerateInput): string {
+  const written = input.instruct ?? '';
+  if (!written) return '';
+  return input.instructVocabulary === 'tags'
+    ? sanitizeInstruct(written).instruct
+    : written.trim();
+}
 
 /** Multipart body for `POST /generate` (classic whole-file path). */
-export function toGenerateForm(input: CloneGenerateInput): FormData {
+export function toGenerateForm(
+  input: CloneGenerateInput,
+  _engineId: string | null | undefined = queryClient.getQueryData<EnginesResponse>(
+    queryKeys.engines,
+  )?.tts?.active,
+): FormData {
   const form = new FormData();
+  if (input.engine) form.append('engine', input.engine);
   form.append('text', input.text);
+  if (input.seed !== undefined && Number.isInteger(input.seed))
+    form.append('seed', String(input.seed));
   if (input.language && input.language !== 'Auto') form.append('language', input.language);
+  form.append('wav_bits', String(input.wavBits ?? 16));
+  form.append('effect_preset', input.effectPreset ?? 'broadcast');
+  if (input.presetVoice) form.append('preset_voice', input.presetVoice);
   form.append('speed', String(input.speed));
   form.append('denoise', String(input.denoise));
   form.append('postprocess_output', String(input.postprocess));
 
   if (input.profileId) {
     form.append('profile_id', input.profileId);
+    // A manual correction overrides the saved transcript. Omit blank input so
+    // whitespace cannot shadow the profile's existing reference text.
+    if (input.refText?.trim()) form.append('ref_text', input.refText);
   } else if (input.refAudio || input.refAudioUri) {
     const name =
       input.refAudioName ||
@@ -39,8 +154,17 @@ export function toGenerateForm(input: CloneGenerateInput): FormData {
     }
   }
 
-  const instruction = input.instruct?.trim();
-  if (instruction) form.append('instruct', instruction);
+  const instruct = instructField(input);
+  if (instruct) form.append('instruct', instruct);
+  if (input.designRecipe !== undefined) {
+    form.append('design_recipe', JSON.stringify(input.designRecipe));
+  }
+  if (input.emoVector) {
+    form.append('emo_vector', JSON.stringify(input.emoVector));
+  } else if (input.emoText?.trim()) {
+    form.append('emo_text', input.emoText.trim());
+    if (input.emoAlpha !== undefined) form.append('emo_alpha', String(input.emoAlpha));
+  }
   return form;
 }
 
@@ -104,26 +228,22 @@ export interface GenerateOptions {
 export class StreamingPreviewError extends Error {
   readonly retryable: boolean;
   readonly terminal: boolean;
-  constructor(message: string, options: { retryable?: boolean; terminal?: boolean } = {}) {
+  /** Backend exception class name (never a message), or null when absent. */
+  readonly errorClass: string | null;
+  constructor(
+    message: string,
+    options: { retryable?: boolean; terminal?: boolean; errorClass?: unknown } = {},
+  ) {
     super(message);
     this.name = 'StreamingPreviewError';
     this.retryable = options.retryable === true;
     this.terminal = options.terminal === true;
+    this.errorClass = typeof options.errorClass === 'string' ? options.errorClass : null;
   }
 }
 
 export function shouldFallbackToClassic(error: unknown): boolean {
   return error instanceof StreamingPreviewError && !error.retryable && !error.terminal;
-}
-
-export async function resolveRemoteTtsTarget(signal?: AbortSignal): Promise<boolean> {
-  try {
-    const response = await apiFetch('/workers/target?op=tts', { signal });
-    const payload = (await response.json()) as { active?: { remote?: boolean } };
-    return payload.active?.remote === true;
-  } catch {
-    return false;
-  }
 }
 
 interface StreamEvent {
@@ -140,6 +260,11 @@ interface StreamEvent {
   count?: number;
   text?: string[];
   detail?: string;
+  code?: string;
+  language?: string;
+  docs_topic?: string;
+  error_class?: unknown;
+  terminal?: boolean;
   retryable?: boolean;
   percent?: number;
 }
@@ -185,13 +310,22 @@ export async function generateCloneStreaming(
       } else if (event.type === 'done') {
         meta = event;
       } else if (event.type === 'error') {
-        const message = event.detail || 'TTS stream reported an error';
-        const terminal = [
-          '[clone_ref_unusable]',
-          '[clone_ref_too_long]',
-          '[clone_ref_no_speech]',
-        ].some((marker) => message.includes(marker));
-        throw new StreamingPreviewError(message, { retryable: event.retryable, terminal });
+        announceModelLicenceRequired(event);
+        const message =
+          languageRejectionMessage(event, i18next.t) ||
+          generationFailureMessage(event, i18next.t) ||
+          event.detail ||
+          'TTS stream reported an error';
+        const terminal =
+          event.terminal === true ||
+          ['[clone_ref_unusable]', '[clone_ref_too_long]', '[clone_ref_no_speech]'].some((marker) =>
+            message.includes(marker),
+          );
+        throw new StreamingPreviewError(message, {
+          retryable: event.retryable,
+          terminal,
+          errorClass: event.error_class,
+        });
       }
     };
     for (;;) {
@@ -255,7 +389,15 @@ export async function generateClone(
   const forwardAbort = (): void => controller.abort();
   if (opts.signal?.aborted) controller.abort();
   else opts.signal?.addEventListener('abort', forwardAbort, { once: true });
-  const backstop = setTimeout(forwardAbort, GENERATE_ABORT_MS);
+  // Outlasts the backend's own budget so its descriptive error always wins. A
+  // budget read still in flight (just after connecting) is awaited briefly so
+  // an operator-raised timeout is not missed.
+  if (generateBudgetPending()) await generateBudgetSettled(2_000);
+  let deadlineReached = false;
+  const backstop = setTimeout(() => {
+    deadlineReached = true;
+    controller.abort();
+  }, generateAbortMs(input.text.length, reportedGenerateBudget()));
   const finishActivity = beginAppActivity('synthesis');
   try {
     const res = await apiFetch('/generate', {
@@ -265,6 +407,15 @@ export async function generateClone(
     });
     const blob = await readAudioBody(res, opts.onProgress);
     return { blob, ...parseGenerateHeaders(res.headers) };
+  } catch (error) {
+    // Fetch uses AbortError for both cancellation and our internal deadline.
+    // Keep actual caller cancellation local while reporting a stalled request.
+    if (deadlineReached && !opts.signal?.aborted && isAbortError(error)) {
+      const timeout = new Error(i18next.t('tts_errors.timeout'));
+      timeout.name = 'TimeoutError';
+      throw timeout;
+    }
+    throw error;
   } finally {
     finishActivity();
     clearTimeout(backstop);

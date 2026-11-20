@@ -154,7 +154,7 @@ async def generate_take(form):
         filename = profile["locked_audio_path"] or profile["ref_audio_path"]
         if filename:
             reference_path = str(Path(VOICES_DIR) / Path(filename).name)
-        reference_text = profile["ref_text"] or reference_text
+        reference_text = reference_text.strip() or (profile["ref_text"] or "")
         instruction = profile["instruct"] or instruction
         locked = bool(profile['locked_audio_path'])
         reference_uri = '' if locked else profile['ref_audio_uri'] or ''

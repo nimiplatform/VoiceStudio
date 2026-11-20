@@ -38,13 +38,24 @@ def own_venv_python() -> "Path | None":
 
 class VoxCPM2SubprocessBackend(SubprocessBackend):
     """VoxCPM2 in a killable sidecar running the engine's own venv."""
+    supports_float_transport = True
+    supports_generation_seed = True
 
     id = "voxcpm2"
     display_name = "VoxCPM2 (30 langs, studio 48 kHz, voice design)"
     supports_voice_design = True
-    applies_own_mastering = True  # native 48 kHz studio output — skip apply_mastering()
-    gpu_compat = ("cuda", "mps", "cpu")
+    # Same [1, 64] inference_timesteps clamp as the in-process backend (#3654).
+    num_step_range: tuple[int, int] = (1, 64)
+    # Controllable cloning: instruct becomes the "(control)text" prefix.
+    instruct_directs_delivery = True
+    applies_own_mastering = True  # Its finished 48 kHz output bypasses apply_mastering().
+    gpu_compat = ("cuda", "rocm", "mps", "cpu")
     _DEFAULT_SAMPLE_RATE = 48_000
+    # Same reference handling as VoxCPM2Backend (prepare_voxcpm_reference caps
+    # the clip to its first 30 s), so the same advertised truth (#2281). A
+    # parity test pins every sidecar to its in-process class.
+    max_ref_seconds = 30.0
+    ref_strategy = "head"
 
     @classmethod
     def is_available(cls) -> tuple[bool, str]:
@@ -68,10 +79,16 @@ class VoxCPM2SubprocessBackend(SubprocessBackend):
     def sidecar_script(cls) -> Path:
         return Path(__file__).resolve().parent / "main.py"
 
+    @classmethod
+    def sidecar_python_hint(cls) -> "Path | None":
+        """Expose only the bootstrap-selected interpreter for routing metadata."""
+        return own_venv_python()
+
     @property
     def recv_timeout_s(self) -> float:
         # A cold load downloads several GB of weights; the sidecar heartbeats
-        # progress frames meanwhile, and each one re-arms this deadline.
+        # progress frames meanwhile (also while generating, so a slow CPU render is
+        # not mistaken for a hang), and each one re-arms this deadline.
         try:
             v = float(os.environ.get("OMNIVOICE_VOXCPM2_RECV_TIMEOUT_S", "900"))
         except (TypeError, ValueError):
@@ -94,11 +111,11 @@ class VoxCPM2SubprocessBackend(SubprocessBackend):
         # The same preparation and finishing as VoxCPM2Backend.generate: the
         # reference clip is trimmed and capped here (the model no longer does
         # it), and the output's long silent tail is cut.
+        self._check_language(kw.get("language"))
         from services.audio_dsp import trim_trailing_silence
-        from services.tts_backend import _prepare_voxcpm_ref
+        from services.tts_backend import prepare_voxcpm_reference
 
-        if kw.get("ref_audio"):
-            kw["ref_audio"] = _prepare_voxcpm_ref(kw["ref_audio"])
+        prepare_voxcpm_reference(kw)
         wav = super().generate(text, **kw)
         return trim_trailing_silence(wav, self.sample_rate)
 

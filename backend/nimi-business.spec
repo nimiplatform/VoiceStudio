@@ -2,7 +2,6 @@
 from pathlib import Path
 root = Path(SPECPATH).parent
 datas = [(str(root / 'alembic.ini'), '.'), (str(root / 'backend/migrations'), 'backend/migrations'),
-         (str(root / 'frontend/package.json'), 'frontend'),
          (str(root / 'pyproject.toml'), '.'), (str(root / 'backend/assets'), 'assets')]
 a = Analysis([str(root / 'backend/nimi_main.py')], pathex=[str(root), str(root / 'backend')],
     datas=datas, binaries=[], hiddenimports=['soundfile', 'soxr', 'uvicorn.logging', 'uvicorn.protocols.http.h11_impl',

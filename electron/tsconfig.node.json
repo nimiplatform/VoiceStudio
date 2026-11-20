@@ -6,6 +6,7 @@
     "lib": ["ES2023"],
     "module": "esnext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "types": ["node", "electron-vite/node"],
     "skipLibCheck": true,
     "strict": true,
@@ -16,5 +17,19 @@
     "moduleDetection": "force",
     "noEmit": true
   },
-  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
+  "include": [
+    "electron.vite.config.ts",
+    "vite.web.config.ts",
+    "vite.shared.config.ts",
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/shared/web-business-contract.ts",
+    "src/shared/web-api-routing.ts",
+    "src/shared/repair-request.ts",
+    "src/shared/download-failure.ts",
+    "src/shared/utils/backendOutput.ts",
+    "src/shared/utils/installFailure.ts",
+    "src/shared/utils/nativeExit.ts",
+    "src/shared/utils/windowChrome.ts"
+  ]
 }

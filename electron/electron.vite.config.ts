@@ -3,20 +3,40 @@ import { resolve } from 'node:path';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import {
+  DEFAULT_BACKEND_PORT,
+  DEFAULT_ELECTRON_DEV_PORT,
+  DEFAULT_ELECTRON_PROXY_PORT,
+  PRODUCT_NAME,
+} from '../config/app-config.mjs';
+import { DISTRIBUTION_TARGET } from '../config/distributions.mjs';
+import { buildCommit } from '../config/build-commit.mjs';
+import { writeSupermetryConfig } from '../config/supermetry-app.mjs';
 
-// The app version is single-sourced from frontend/package.json (CLAUDE.md,
+// The app version is single-sourced from the root package.json (CLAUDE.md,
 // Versioning). Nothing in electron/ mirrors it: the renderer reads it through
 // __APP_VERSION__ and the installer through electron-builder.config.mjs.
-const frontendPkg = JSON.parse(
-  readFileSync(resolve(__dirname, '../frontend/package.json'), 'utf-8'),
-) as { version: string };
+const frontendPkg = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf-8')) as {
+  version: string;
+};
 
-const define = { __APP_VERSION__: JSON.stringify(frontendPkg.version) };
+const define = {
+  __APP_VERSION__: JSON.stringify(frontendPkg.version),
+  __BUILD_COMMIT__: JSON.stringify(buildCommit()),
+  __DISTRIBUTION_TARGET__: JSON.stringify(DISTRIBUTION_TARGET),
+  __WEB_DEPLOYMENT__: false,
+};
+
+// OMNIVOICE_UI_PORT is canonical (the backend reads it for its origin
+// allow-list); VOICESTUDIO_UI_PORT is the accepted legacy alias.
+const rendererPort =
+  Number(process.env.OMNIVOICE_UI_PORT || process.env.VOICESTUDIO_UI_PORT) ||
+  DEFAULT_ELECTRON_DEV_PORT;
 
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    define,
+    define: { ...define, __SUPERMETRY_APP_CONFIG__: JSON.stringify(writeSupermetryConfig()) },
     build: {
       rollupOptions: {
         input: {
@@ -35,23 +55,30 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
+    publicDir: resolve(__dirname, 'public'),
     plugins: [
       react(),
       tailwindcss(),
       {
-        name: 'shared-capture-worklet',
+        name: 'app-identity',
+        transformIndexHtml(html) {
+          return html.replaceAll('__APP_PRODUCT_NAME__', PRODUCT_NAME);
+        },
+      },
+      {
+        name: 'renderer-boot-script',
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
-            if (req.url?.split('?')[0] !== '/aec-worklet.js') return next();
+            if (req.url?.split('?')[0] !== '/early-error-capture.js') return next();
             res.setHeader('Content-Type', 'application/javascript');
-            res.end(readFileSync(resolve(__dirname, '../frontend/public/aec-worklet.js')));
+            res.end(readFileSync(resolve(__dirname, 'public/early-error-capture.js')));
           });
         },
         generateBundle() {
           this.emitFile({
             type: 'asset',
-            fileName: 'aec-worklet.js',
-            source: readFileSync(resolve(__dirname, '../frontend/public/aec-worklet.js')),
+            fileName: 'early-error-capture.js',
+            source: readFileSync(resolve(__dirname, 'public/early-error-capture.js')),
           });
         },
       },
@@ -60,6 +87,7 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),
+        '@shared': resolve(__dirname, 'src/shared'),
         // Scalar's optional AI client reaches a CommonJS browser entry that
         // native ESM cannot import by name. Mirror its browser API as real ESM.
         '@vercel/oidc': resolve(__dirname, 'src/renderer/src/lib/vercel-oidc-browser.ts'),
@@ -74,18 +102,18 @@ export default defineConfig({
       exclude: ['@scalar/api-reference-react'],
     },
     server: {
-      port: Number(process.env.VOICESTUDIO_UI_PORT) || 3902,
+      port: rendererPort,
       strictPort: true,
       // Dev counterpart of main's app:// proxy (CONTRACT.md, same-origin API rule).
       proxy: {
         '/api/ws': {
-          target: 'http://127.0.0.1:' + (process.env.OMNIVOICE_PORT || 3900),
+          target: 'http://127.0.0.1:' + (process.env.OMNIVOICE_PORT || DEFAULT_BACKEND_PORT),
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/api/, ''),
           ws: true,
           configure(proxy) {
             proxy.on('proxyReqWs', (outgoing, incoming) => {
-              const port = Number(process.env.VOICESTUDIO_UI_PORT) || 3902;
+              const port = rendererPort;
               const origin = incoming.headers.origin;
               if (origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`) {
                 outgoing.removeHeader('origin');
@@ -94,8 +122,12 @@ export default defineConfig({
             });
           },
         },
-        '/api': {
-          target: 'http://127.0.0.1:' + (process.env.VOICESTUDIO_ELECTRON_PROXY_PORT || 3903),
+        // Exactly /api or /api/...: a bare '/api' prefix also proxies app paths such as
+        // /api-reference/..., where Settings > API (Scalar) leaves the page, so a reload broke.
+        '^/api(?:[/?]|$)': {
+          target:
+            'http://127.0.0.1:' +
+            (process.env.VOICESTUDIO_ELECTRON_PROXY_PORT || DEFAULT_ELECTRON_PROXY_PORT),
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/api/, ''),
           configure(proxy) {

@@ -44,6 +44,11 @@ describe('theme preferences', () => {
       dark: 'heritage',
     });
   });
+  it('keeps Studio as a valid saved palette for both appearances', () => {
+    const preferences = parseThemePreferences('{"mode":"dark","light":"default","dark":"default"}');
+    expect(preferences).toEqual({ mode: 'dark', light: 'default', dark: 'default' });
+    expect(resolveTheme(preferences, false)).toEqual({ appearance: 'dark', paletteId: 'default' });
+  });
   it('ships complete semantic colors for both appearances of every palette', () => {
     expect(BUILT_IN_THEMES.map((theme) => theme.id)).toEqual([
       'signal',
@@ -64,5 +69,14 @@ describe('theme preferences', () => {
     expect(paletteColors('default', 'dark')).toBeNull();
     expect(colorVariable('sidebarRowHover')).toBe('--app-theme-sidebar-row-hover');
     expect(colorVariable('terminalSelection')).toBe('--app-theme-terminal-selection-background');
+  });
+  it("keeps Hearth's primary action colour clear of its destructive red", () => {
+    const hue = (color: string | undefined) =>
+      Number(/oklch\([\d.]+ [\d.]+ ([\d.]+)\)/.exec(color ?? '')?.[1]);
+    for (const appearance of ['light', 'dark'] as const) {
+      const colors = paletteColors('hearth', appearance)!;
+      const gap = Math.abs(hue(colors.messageAction) - hue(colors.error));
+      expect(Math.min(gap, 360 - gap), appearance).toBeGreaterThan(60);
+    }
   });
 });

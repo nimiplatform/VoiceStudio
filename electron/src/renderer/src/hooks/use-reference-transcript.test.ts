@@ -28,6 +28,16 @@ it('shows unavailable when the backend reports the selected ASR model is missing
   expect(cloneSettingsStore.state.refText).toBe('');
 });
 
+it('keeps the backend-recommended model so the UI can offer to install it', async () => {
+  const recommended = { repo_id: 'Systran/faster-whisper-large-v3', label: 'Whisper', size_gb: 3 };
+  api.mockRejectedValueOnce(
+    new ApiError(409, 'ASR model missing', { detail: { error: 'asr_model_missing', recommended } }),
+  );
+  const { result } = renderHook(() => useReferenceTranscript(file));
+  await waitFor(() => expect(result.current.state).toBe('unavailable'));
+  expect(result.current.recommended).toEqual(recommended);
+});
+
 it('uses selected capture settings and stores the raw transcript', async () => {
   api.mockResolvedValueOnce({ text: ' Hello there ' });
   const { result } = renderHook(() => useReferenceTranscript(file));
@@ -105,4 +115,38 @@ it('does not replace a saved voice transcript when an upload request finishes', 
   setCloneSetting('selectedProfileId', 'saved-voice');
   await act(async () => finish({ text: 'Previous upload transcript' }));
   expect(cloneSettingsStore.state.refText).toBe('');
+});
+
+it('leaves the transcript to an engine that picks its own passage (#2281)', async () => {
+  const { result } = renderHook(() => useReferenceTranscript(file, { skip: true }));
+  await waitFor(() => expect(result.current.state).toBe('idle'));
+  expect(api).not.toHaveBeenCalled();
+  expect(cloneSettingsStore.state.refText).toBe('');
+});
+
+it('withdraws its own transcript when the engine starts picking the passage itself', async () => {
+  api.mockResolvedValueOnce({ text: 'Whole clip words' });
+  const { result, rerender } = renderHook(({ skip }) => useReferenceTranscript(file, { skip }), {
+    initialProps: { skip: false },
+  });
+  await waitFor(() => expect(result.current.state).toBe('ready'));
+  expect(cloneSettingsStore.state.refText).toBe('Whole clip words');
+
+  rerender({ skip: true });
+
+  expect(cloneSettingsStore.state.refText).toBe('');
+  expect(result.current.state).toBe('idle');
+});
+
+it('keeps a user-edited transcript when skip turns on later', async () => {
+  api.mockResolvedValueOnce({ text: 'Whole clip words' });
+  const { result, rerender } = renderHook(({ skip }) => useReferenceTranscript(file, { skip }), {
+    initialProps: { skip: false },
+  });
+  await waitFor(() => expect(result.current.state).toBe('ready'));
+  act(() => setCloneSetting('refText', 'My own words'));
+
+  rerender({ skip: true });
+
+  expect(cloneSettingsStore.state.refText).toBe('My own words');
 });

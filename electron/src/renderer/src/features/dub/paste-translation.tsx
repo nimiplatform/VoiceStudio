@@ -1,5 +1,6 @@
 import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
+import { readTextFile } from '@shared/utils/readTextFile';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangleIcon, ClipboardPasteIcon, FileTextIcon, XIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +12,7 @@ import {
   detectPasteMode,
   type PasteTranslationCue,
   type PasteTranslationRow,
-} from '../../../../../../frontend/src/utils/pasteTranslations';
+} from '@shared/utils/pasteTranslations';
 import type { DubSegment } from './dub-session';
 
 const PREVIEW_LIMIT = 120;
@@ -76,8 +77,7 @@ export function PasteTranslation({ segments, disabled, onApply, onClose, fileCon
   const readFile = (file?: File) => {
     if (!file) return;
     setReadFailed(false);
-    void file
-      .text()
+    void readTextFile(file)
       .then(setText)
       .catch(() => setReadFailed(true));
   };

@@ -1,0 +1,165 @@
+import { execFileSync } from 'node:child_process';
+
+/** Convert WinINET's protocol map into URLs understood by uv. Never log credentials. */
+export function parseWinInetProxy(raw: string): NodeJS.ProcessEnv {
+  const urls: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const item = part.trim();
+    if (!item) continue;
+    const match = /^(http|https|socks)\s*=\s*(.+)$/i.exec(item);
+    const scheme = match?.[1].toLowerCase() ?? 'all';
+    const address = match?.[2] ?? item;
+    if (/\s|=/.test(address)) continue;
+    const candidate = address.includes('://')
+      ? address
+      : `${scheme === 'socks' ? 'socks5h' : 'http'}://${address}`;
+    try {
+      const url = new URL(candidate);
+      if (!['http:', 'https:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:'].includes(url.protocol))
+        continue;
+      if (!url.hostname || (url.pathname && url.pathname !== '/') || url.search || url.hash)
+        continue;
+      urls[scheme] = candidate;
+    } catch {
+      /* A malformed system value is not a valid proxy override. */
+    }
+  }
+  const http = urls.http ?? urls.all ?? urls.socks;
+  const https = urls.https ?? urls.all ?? urls.socks;
+  return { ...(http ? { HTTP_PROXY: http } : {}), ...(https ? { HTTPS_PROXY: https } : {}) };
+}
+
+interface SystemProxy {
+  server: string;
+  bypass?: string;
+}
+
+/** `10.*` / `192.168.*` style prefix rules as the CIDR block NO_PROXY understands. */
+function prefixWildcardCidr(value: string): string | null {
+  const match = /^(\d{1,3}(?:\.\d{1,3}){0,2})\.\*$/.exec(value);
+  if (!match) return null;
+  const octets = match[1].split('.').map(Number);
+  if (octets.some((octet) => octet > 255)) return null;
+  const bits = octets.length * 8;
+  return `${[...octets, 0, 0, 0, 0].slice(0, 4).join('.')}/${bits}`;
+}
+
+/**
+ * Only translate bypass rules whose meaning NO_PROXY can preserve. Proxy tools
+ * (Clash, v2rayN) write `localhost;127.*;10.*;172.16.*;192.168.*;<local>`, so
+ * those exact forms must convert: refusing them blocked setup for every user
+ * behind a system proxy. `<local>` only exempts dotless intranet names, which
+ * downloads from the pinned public hosts never use, so it only keeps the
+ * dotless hosts of user-configured download endpoints (`downloadHosts`) direct.
+ */
+export function proxyBypassHosts(raw: string, downloadHosts: string[] = []): string[] | null {
+  const hosts: string[] = [];
+  for (const value of raw
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    if (value === '*') {
+      hosts.push(value);
+      continue;
+    }
+    if (value.toLowerCase() === '<local>') {
+      hosts.push(...downloadHosts.filter((host) => !host.includes('.') && !host.includes(':')));
+      continue;
+    }
+    const cidr = prefixWildcardCidr(value);
+    if (cidr) {
+      hosts.push(cidr);
+      continue;
+    }
+    const host = value.replace(/^\*\./, '.');
+    if (!/^[a-z0-9_.:[\]-]+$/i.test(host) || value.includes('<')) return null;
+    hosts.push(host);
+  }
+  return hosts;
+}
+
+/** A bounded registry read; denied/unavailable registry access leaves uv's defaults intact. */
+function systemProxy(): SystemProxy | undefined {
+  try {
+    const output = execFileSync(
+      'reg.exe',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
+      { encoding: 'utf8', timeout: 2500, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    if (!/^\s*ProxyEnable\s+REG_DWORD\s+0x0*1\s*$/im.test(output)) return undefined;
+    const server = /^\s*ProxyServer\s+REG_SZ\s+(.+)$/im.exec(output)?.[1].trim();
+    const bypass = /^\s*ProxyOverride\s+REG_SZ\s+(.+)$/im.exec(output)?.[1].trim();
+    return server ? { server, bypass } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const DOWNLOAD_ENDPOINT_KEYS = [
+  'UV_INDEX',
+  'UV_INDEX_URL',
+  'UV_DEFAULT_INDEX',
+  'UV_EXTRA_INDEX_URL',
+  'UV_PYTHON_INSTALL_MIRROR',
+  'UV_FIND_LINKS',
+  'PIP_INDEX_URL',
+  'PIP_EXTRA_INDEX_URL',
+  'HF_ENDPOINT',
+];
+
+/** Hostnames of the download endpoints the user configured through the environment. */
+function configuredDownloadHosts(input: NodeJS.ProcessEnv): string[] {
+  const hosts = new Set<string>();
+  for (const key of DOWNLOAD_ENDPOINT_KEYS) {
+    // uv splits UV_FIND_LINKS on commas; the index lists are whitespace-separated.
+    const delimiter = key === 'UV_FIND_LINKS' ? /[,\s]+/ : /\s+/;
+    for (const entry of (input[key] ?? '').split(delimiter)) {
+      // UV_INDEX entries may be `name=url`.
+      const value = entry.replace(/^[A-Za-z0-9_-]+=(?=[a-z][a-z0-9+.-]*:\/\/)/i, '');
+      try {
+        const host = new URL(value).hostname.toLowerCase();
+        if (host) hosts.add(host);
+      } catch {
+        /* Not a URL (a local path or empty value). */
+      }
+    }
+  }
+  return [...hosts];
+}
+
+/** uv download subprocess settings; explicit caller proxies always take precedence. */
+export function downloadProxyEnv(
+  input: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  readSystemProxy: () => string | SystemProxy | undefined = systemProxy,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(input).filter(([key]) => /^(http|https|all|no)_proxy$/i.test(key)),
+  );
+  const explicit = Object.keys(env).some((key) => /^(http|https|all)_proxy$/i.test(key));
+  let systemBypass: string[] = [];
+  if (platform === 'win32' && !explicit) {
+    const raw = readSystemProxy();
+    const settings = typeof raw === 'string' ? { server: raw } : raw;
+    const hosts = proxyBypassHosts(settings?.bypass ?? '', configuredDownloadHosts(input));
+    // Stop before uv can reinterpret the raw registry value as a hostname.
+    // Omitting a bypass rule could route private requests through the proxy.
+    if (settings && hosts === null) throw new Error('VOICESTUDIO_PROXY_BYPASS_UNSUPPORTED');
+    if (settings && hosts !== null) {
+      Object.assign(env, parseWinInetProxy(settings.server));
+      systemBypass = hosts;
+    }
+  }
+  const bypass = new Set([
+    ...`${env.NO_PROXY ?? ''},${env.no_proxy ?? ''}`
+      .split(',')
+      .map((host) => host.trim())
+      .filter(Boolean),
+    ...systemBypass,
+    'localhost',
+    '127.0.0.1',
+    '::1',
+  ]);
+  env.NO_PROXY = env.no_proxy = [...bypass].join(',');
+  return env;
+}

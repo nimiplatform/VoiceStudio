@@ -6,7 +6,7 @@ covers **24 languages**, emits **48 kHz** audio, and is released under
 **Apache-2.0** (code + checkpoints).
 
 It runs in its own subprocess **and its own Python venv** with
-`transformers==4.57.0`, isolated from the VoiceStudio parent process which
+`transformers==4.57.1`, isolated from the VoiceStudio parent process which
 pins `transformers>=5.3` — the same isolation primitive used by
 [IndexTTS-2](indextts.md) and [MOSS-TTS-v1.5](moss-tts-v15.md).
 
@@ -17,9 +17,10 @@ pins `transformers>=5.3` — the same isolation primitive used by
 ## Platform support
 
 - **Linux / macOS only.** dots.tts's upstream package declares Linux and
-  macOS classifiers and has **no Windows install path**. On Windows the
-  engine reports itself unavailable in **Model Catalogue** with a clear
-  reason — run VoiceStudio under WSL2 or use a Linux/macOS host.
+  macOS classifiers and has **no Windows install path**. On Windows this
+  engine reports itself unavailable in **Model Catalogue**; use the
+  [audio.cpp dots.tts engine](audio-cpp.md#dotstts) (`audiocpp-dots`)
+  instead, which runs the same model natively on Windows, macOS and Linux.
 - **No MPS.** Upstream device selection is CUDA-or-CPU with no Metal branch,
   so on Apple Silicon the official package runs on **CPU** (slow but
   correct). A faster Apple-Silicon path exists only via community MLX ports,
@@ -37,6 +38,37 @@ connection. The generation stays alive while the download makes progress;
 if a stalled download runs out of time, raise the compute-time budget in
 **Settings → Performance & Device** and try again.
 
+The installer and lazy bootstrap pass the constraints file as an encoded local
+file URL. This preserves spaces (including macOS `Application Support`) and
+reserved characters without moving your engine or model data.
+
+### Dependencies and retrying a failed install
+
+VoiceStudio replaces the unavailable upstream `gradio==6.17.0` pin with
+`6.17.3` and the yanked `transformers==4.57.0` pin with `4.57.1` in a generated
+`.voicestudio-compatible.txt` beside the original constraints file. Original
+constraints, custom/newer pins, downloaded models and working environments stay
+intact. Managed installation and lazy bootstrap both use Python 3.11.
+
+The text normalizer depends on Pynini. Linux x86-64 has binary wheels; macOS
+and other hosts may need to build it against **OpenFst with FAR support** and a
+C++ compiler. On macOS install Xcode command-line tools (`xcode-select --install`)
+and `brew install openfst`. Set the following in the terminal launching
+VoiceStudio (or Settings → Environment) if Homebrew headers/libraries are not
+already on the compiler search path:
+
+```bash
+export CPLUS_INCLUDE_PATH="$(brew --prefix openfst)/include${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+export LIBRARY_PATH="$(brew --prefix openfst)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+```
+
+On Debian/Ubuntu source-build hosts, install
+`sudo apt install libfst-dev libfst-tools build-essential`. Other distributions
+need the equivalent OpenFst development package, including FAR libraries.
+Retry **Install** after preparing these dependencies; it reuses the existing
+source, environment and download cache. A missing `fst/util.h` is a compiler
+prerequisite failure, not a network error.
+
 ## Install
 
 dots.tts is **not** bundled (large checkpoint + conflicting `transformers`).
@@ -48,14 +80,18 @@ dots.tts is **not** bundled (large checkpoint + conflicting `transformers`).
    ```
 
 2. Install the editable package into a fresh venv with the upstream
-   constraints. Use `uv pip install -e . -c constraints/recommended.txt` —
+   compatible constraints below. Use `uv pip install -e . -c <constraints>` —
    **never** `uv sync --all-extras`, which would overwrite VoiceStudio's lock
    file with `transformers==4.57` and break the parent process:
 
    ```bash
    cd dots.tts
-   uv venv .venv
-   uv pip install -e . -c constraints/recommended.txt
+   uv venv .venv --python 3.11
+   # Repair the two known broken pins without editing upstream's file.
+   sed -e 's/^gradio==6.17.0$/gradio==6.17.3/' \
+       -e 's/^transformers==4.57.0$/transformers==4.57.1/' \
+       constraints/recommended.txt > constraints/.voicestudio-compatible.txt
+   uv pip install -e . -c constraints/.voicestudio-compatible.txt
    ```
 
 3. The ~9 GB checkpoint downloads from HuggingFace on first synthesize. The
@@ -83,7 +119,10 @@ order (see `backend/engines/dots_tts/bootstrap.py`):
 2. **`backend/engines/dots_tts/.venv/`** — VoiceStudio's own venv, created on
    demand by step 3.
 3. **Lazy bootstrap** — `uv venv` then `uv pip install -e <clone> -c
-   <clone>/constraints/recommended.txt`. Requires `OMNIVOICE_DOTS_TTS_DIR`.
+   <constraints>`. When repairs are needed, `<constraints>` is the generated
+   `<clone>/constraints/.voicestudio-compatible.txt`; otherwise it remains
+   `<clone>/constraints/recommended.txt`, preserving custom or newer pins.
+   Requires `OMNIVOICE_DOTS_TTS_DIR`.
 
 ## Voice cloning
 
@@ -109,7 +148,8 @@ reference audio whenever a transcript is given, so VoiceStudio drops a stray
 
 ### `dots.tts is not supported on Windows ...`
 
-Upstream is Linux/macOS only. Use WSL2 or a Linux/macOS host.
+Upstream is Linux/macOS only. Use the [audio.cpp dots.tts engine](audio-cpp.md#dotstts),
+which runs natively on Windows.
 
 ### `dots.tts venv not found. Set OMNIVOICE_DOTS_TTS_DIR ...`
 
@@ -127,7 +167,9 @@ which conflicts with the parent's `transformers>=5.3`). For why that adds
 disk and how uv keeps the cost down, see
 [Engine venvs & disk usage](disk-usage.md).
 
-The upstream runtime selects CUDA or CPU internally. Automatic precision follows
+The upstream runtime selects CUDA or CPU internally; a ROCm (HIP) torch in the
+sidecar venv counts as CUDA, so on Linux ROCm the one-click install takes the
+ROCm build of the torch version upstream's constraints pin. Automatic precision follows
 that selection: bfloat16 on CUDA, float32 otherwise, including XPU/NPU/MPS hosts
 where this runtime executes on CPU. `OMNIVOICE_DOTS_TTS_PRECISION` remains an
 explicit override. If the CUDA availability probe raises, the automatic precision

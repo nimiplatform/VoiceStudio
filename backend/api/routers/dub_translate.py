@@ -1,18 +1,28 @@
+import json
 import os
+import re
 import time
 import asyncio
 import logging
 from typing import Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from api.dependencies import consumer_generation, require_consumer_reads_admin_writes
 from fastapi.responses import JSONResponse
 
 from schemas.requests import AgentFitRequest, TranslateRequest
 from services.model_manager import _cpu_pool, _gpu_pool
 from services.hf_revisions import revision_for
-from services.translator import cinematic_available, cinematic_refine_many, _cinematic_budget
+from services.model_acceptance import ModelLicenceNotAccepted
+from services.translator import (
+    SCRIPT_RANGES,
+    _cinematic_budget,
+    cinematic_available,
+    cinematic_refine_many,
+    script_ratio,
+)
 from api.routers.dub_core import _get_job, _save_job
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_consumer_reads_admin_writes)])
 logger = logging.getLogger("omnivoice.api")
 
 _NLLB_REPO_ID = "facebook/nllb-200-distilled-600M"
@@ -31,12 +41,14 @@ TRANSLATE_CODES = {
     "ru": "ru", "ja": "ja", "ko": "ko", "zh": "zh-CN", "cmn-Hans": "zh-CN",
     "ar": "ar", "hi": "hi", "tr": "tr", "pl": "pl", "nl": "nl", "sv": "sv",
     "th": "th", "vi": "vi", "id": "id", "uk": "uk",
+    "ml": "ml",
 }
 
 FLORES_CODES = {
     "en": "eng_Latn", "es": "spa_Latn", "fr": "fra_Latn", "de": "deu_Latn",
     "it": "ita_Latn", "pt": "por_Latn", "ru": "rus_Cyrl", "ja": "jpn_Jpan",
-    "ko": "kor_Hang", "zh": "zho_Hans", "zh-CN": "zho_Hans", "cmn-Hans": "zho_Hans", "ar": "arb_Arab",
+    "ko": "kor_Hang", "zh": "zho_Hans", "zh-CN": "zho_Hans",
+    "cmn-Hans": "zho_Hans", "ar": "arb_Arab",
     "hi": "hin_Deva", "tr": "tur_Latn", "pl": "pol_Latn", "nl": "nld_Latn",
     "sv": "swe_Latn", "th": "tha_Thai", "vi": "vie_Latn", "id": "ind_Latn",
     "uk": "ukr_Cyrl",
@@ -49,6 +61,30 @@ FLORES_CODES = {
     "ro": "ron_Latn", "hu": "hun_Latn", "bg": "bul_Cyrl", "sk": "slk_Latn",
     "sl": "slv_Latn", "hr": "hrv_Latn", "sr": "srp_Cyrl", "lt": "lit_Latn",
     "et": "est_Latn", "sw": "swh_Latn", "af": "afr_Latn", "ms": "zsm_Latn",
+    # Every remaining two-letter code the dub pickers and Whisper can emit.
+    # Script variants follow the NLLB-200 defaults (Serbian Cyrillic, Gurmukhi
+    # Punjabi, Northern Kurdish in Latin script, Tosk Albanian, ...). Latin (la),
+    # Hawaiian (haw) and Breton (br) have no NLLB-200 code and stay unsupported.
+    "am": "amh_Ethi", "as": "asm_Beng", "az": "azj_Latn", "ba": "bak_Cyrl",
+    "be": "bel_Cyrl", "bo": "bod_Tibt", "bs": "bos_Latn", "ca": "cat_Latn",
+    "cy": "cym_Latn", "eu": "eus_Latn", "fo": "fao_Latn", "gd": "gla_Latn",
+    "gl": "glg_Latn", "ha": "hau_Latn", "ht": "hat_Latn", "hy": "hye_Armn",
+    "is": "isl_Latn", "iw": "heb_Hebr", "jv": "jav_Latn", "jw": "jav_Latn",
+    "ka": "kat_Geor", "kk": "kaz_Cyrl", "km": "khm_Khmr", "ku": "kmr_Latn",
+    "ky": "kir_Cyrl", "lb": "ltz_Latn", "ln": "lin_Latn", "lo": "lao_Laoo",
+    "lv": "lvs_Latn", "mg": "plt_Latn", "mi": "mri_Latn", "mk": "mkd_Cyrl",
+    "mn": "khk_Cyrl", "mt": "mlt_Latn", "my": "mya_Mymr", "ne": "npi_Deva",
+    "no": "nob_Latn", "oc": "oci_Latn", "pa": "pan_Guru", "ps": "pbt_Arab",
+    "sa": "san_Deva", "sd": "snd_Arab", "si": "sin_Sinh", "sm": "smo_Latn",
+    "sn": "sna_Latn", "so": "som_Latn", "sq": "als_Latn", "su": "sun_Latn",
+    "tg": "tgk_Cyrl", "tk": "tuk_Latn", "tl": "tgl_Latn", "fil": "tgl_Latn",
+    "tt": "tat_Cyrl", "uz": "uzn_Latn", "xh": "xho_Latn", "yi": "ydd_Hebr",
+    "yo": "yor_Latn", "zu": "zul_Latn",
+    # Translation target only: Whisper cannot transcribe Kabyle, Uyghur or
+    # Cebuano, but NLLB-200 and OmniVoice handle all three.
+    "kab": "kab_Latn",
+    "ceb": "ceb_Latn",
+    "ug": "uig_Arab",
 }
 
 
@@ -77,10 +113,12 @@ def _nllb_language(code: str) -> str | None:
 LANG_NAMES = {
     "en": "English", "es": "Spanish", "fr": "French", "de": "German",
     "it": "Italian", "pt": "Portuguese", "ru": "Russian", "ja": "Japanese",
-    "ko": "Korean", "zh": "Chinese (Simplified)", "zh-CN": "Chinese (Simplified)", "cmn-Hans": "Chinese (Simplified)",
+    "ko": "Korean", "zh": "Chinese (Simplified)",
+    "zh-CN": "Chinese (Simplified)", "cmn-Hans": "Chinese (Simplified)",
     "ar": "Arabic", "hi": "Hindi", "tr": "Turkish", "pl": "Polish",
     "nl": "Dutch", "sv": "Swedish", "th": "Thai", "vi": "Vietnamese",
-    "id": "Indonesian", "uk": "Ukrainian",
+    "id": "Indonesian", "uk": "Ukrainian", "ug": "Uyghur", "kab": "Kabyle",
+    "ceb": "Cebuano",
 }
 
 # Regional dialect hints (#280 item 2). Maps a BCP-47 dialect code to the
@@ -147,38 +185,32 @@ def dialect_clause(dialect: Optional[str]) -> str:
     return ""
 
 
-# Per-language script enforcement. Maps language code → required Unicode
-# block(s) the translation must contain. Used as a sanity gate after the
-# LLM responds: if the output contains <50% characters from the expected
-# block, we treat the translation as corrupted and retry. The block names
-# here are the keys recognised by Python's `unicodedata.name()` lookup or
-# regex Unicode property classes.
+# Per-language script enforcement. Maps language code → (script name named in
+# the LLM prompt, letter ranges the translation must mostly use). Used as a
+# sanity gate after the LLM responds: if the output contains <50% letters from
+# the expected script, we treat the translation as corrupted and retry. The
+# ranges are shared with the Cinematic/Autofit gate (services.translator).
+_SCRIPT_NAMES = {
+    "hi": "DEVANAGARI",
+    "ar": "ARABIC",
+    "zh": "CJK",
+    "zh-CN": "CJK",
+    "ja": "JAPANESE",
+    "ko": "HANGUL",
+    "th": "THAI",
+    "ru": "CYRILLIC",
+    "uk": "CYRILLIC",
+}
 LANG_REQUIRED_SCRIPT = {
-    "hi":  ("DEVANAGARI", (0x0900, 0x097F)),
-    "ar":  ("ARABIC",     (0x0600, 0x06FF)),
-    "zh":  ("CJK",        (0x4E00, 0x9FFF)),
-    "zh-CN": ("CJK",      (0x4E00, 0x9FFF)),
-    "ja":  ("JAPANESE",   (0x3040, 0x30FF)),
-    "ko":  ("HANGUL",     (0xAC00, 0xD7AF)),
-    "th":  ("THAI",       (0x0E00, 0x0E7F)),
-    "ru":  ("CYRILLIC",   (0x0400, 0x04FF)),
-    "uk":  ("CYRILLIC",   (0x0400, 0x04FF)),
+    code: (name, SCRIPT_RANGES[code]) for code, name in _SCRIPT_NAMES.items()
 }
 
 
 def _script_ratio(text: str, code: str) -> float:
-    """Fraction of letters in `text` that fall inside the script block we
-    expect for `code`. Punctuation/digits/whitespace are excluded from the
-    denominator so a Hindi sentence ending in "." still scores 1.0."""
-    info = LANG_REQUIRED_SCRIPT.get(code)
-    if not info:
-        return 1.0
-    _, (lo, hi) = info
-    letters = [c for c in text if c.isalpha()]
-    if not letters:
-        return 1.0
-    inside = sum(1 for c in letters if lo <= ord(c) <= hi)
-    return inside / len(letters)
+    """Fraction of letters in `text` that fall inside the script we expect for
+    `code`. Punctuation/digits/whitespace are excluded from the denominator so
+    a Hindi sentence ending in "." still scores 1.0."""
+    return script_ratio(text, code)
 
 
 def _looks_like_target(text: str, code: str, threshold: float = 0.5) -> bool:
@@ -262,48 +294,100 @@ def _nllb_hypothesis_budget() -> int:
     return 16
 
 
+# The single variant a machine-translation engine writes when a language has
+# no dialect split in its vocabulary (#3143). NLLB-200's ``por_Latn`` is
+# evaluated on FLORES-200, whose Portuguese is Brazilian; the plain ``pt`` of
+# Google and Argos is Brazilian too. A request for that variant is therefore
+# honoured as-is, and any other variant is reported as not applied together
+# with the variant the engine wrote instead.
+MT_NATIVE_DIALECTS = {"pt": "pt-BR"}
+
+
+def _resolve_target_dialect(req) -> None:
+    """Canonicalize ``target_lang``/``dialect`` before any provider runs.
+
+    * A regional target ("pt-PT") becomes the base code plus that dialect, so
+      API/MCP callers can name the variant directly.
+    * A plain Portuguese target with no dialect means Brazilian Portuguese,
+      the owner-set default, so LLM prompts ask for it explicitly.
+    """
+    from core.language_variants import canonical_dialect, default_dialect, split_target
+
+    # Internal callers may hand over a request-like object without the
+    # optional ``dialect`` field; treat it as unset rather than failing.
+    dialect = getattr(req, "dialect", None)
+    base, region = split_target(req.target_lang)
+    if region:
+        req.target_lang = base
+        dialect = dialect or region
+    if dialect:
+        req.dialect = canonical_dialect(dialect) or dialect
+    else:
+        req.dialect = default_dialect(req.target_lang)
+    # Per-segment overrides reach the same provider lookups, so a regional
+    # segment target ("pt-PT") must name its base code as well.
+    for seg in getattr(req, "segments", None) or ():
+        seg_target = getattr(seg, "target_lang", None)
+        if seg_target:
+            seg_base, seg_region = split_target(seg_target)
+            if seg_region:
+                seg.target_lang = seg_base
+
+
 def _dialect_flags(req, applied: bool) -> dict:
     """Response fields describing whether the requested dialect was honored.
 
     Empty dict when no dialect was requested, so existing response shapes
-    stay byte-identical for callers that never send one.
+    stay byte-identical for callers that never send one. When the engine
+    could not apply it, ``dialect_used`` names the variant it wrote instead
+    (when known), so the UI can say which one the user got.
     """
-    if not getattr(req, "dialect", None):
+    dialect = getattr(req, "dialect", None)
+    if not dialect:
         return {}
-    return {"dialect": req.dialect, "dialect_applied": bool(applied)}
+    target = str(getattr(req, "target_lang", "") or "").lower()
+    native = MT_NATIVE_DIALECTS.get(target)
+    if not applied and native and str(dialect).lower() == native.lower():
+        applied = True  # the engine's only variant is the one asked for
+    flags = {"dialect": dialect, "dialect_applied": bool(applied)}
+    if not applied and native:
+        flags["dialect_used"] = native
+    return flags
 
 
 def _guess_lang_from_text(segments) -> str | None:
-    """Best-effort source language from segment text, by script.
-
-    Used only as a last resort when neither the request nor the job carries a
-    detected language. Without this, the bare "en" fallback below forces
-    en -> en on non-English audio (e.g. Korean), which has no Argos package and
-    fails every segment even though ASR detected the language correctly.
-    """
-    text = " ".join((getattr(s, "text", "") or "") for s in (segments or [])[:8])
-    has = lambda lo, hi: any(lo <= ord(c) <= hi for c in text)
-    if has(0x3040, 0x30FF):
-        return "ja"  # Hiragana/Katakana — check before CJK (Japanese uses Kanji too)
-    if has(0xAC00, 0xD7A3) or has(0x1100, 0x11FF):
-        return "ko"  # Hangul
-    if has(0x4E00, 0x9FFF):
-        return "zh"  # CJK ideographs
-    if has(0x0400, 0x04FF):
-        return "ru"  # Cyrillic
-    if has(0x0600, 0x06FF):
-        return "ar"  # Arabic
+    """Infer a likely source language from scripts in the first few captions."""
+    text = " ".join(str(getattr(segment, "text", "") or "") for segment in (segments or ())[:8])
+    script_codes = (
+        (r"[\u3040-\u30ff]", "ja"),
+        (r"[\uac00-\ud7a3\u1100-\u11ff]", "ko"),
+        (r"[\u4e00-\u9fff]", "zh"),
+        (r"[\u0400-\u04ff]", "ru"),
+        (r"[\u0600-\u06ff]", "ar"),
+    )
+    for pattern, code in script_codes:
+        if re.search(pattern, text):
+            return code
     return None
 
 
-def _resolve_source_lang(req: TranslateRequest) -> str:
-    """Pick source language: explicit request > job.source_lang > text guess > 'en'."""
-    if getattr(req, "source_lang", None):
-        return req.source_lang
-    if getattr(req, "job_id", None):
-        job = _get_job(req.job_id)
-        if job and job.get("source_lang"):
-            return job["source_lang"]
+def _resolve_source_lang(req: TranslateRequest) -> str | None:
+    """Choose an explicit, job-derived, or text-inferred source language."""
+    requested = getattr(req, "source_lang", None)
+    if requested:
+        return requested
+
+    job_id = getattr(req, "job_id", None)
+    if job_id:
+        job = _get_job(job_id)
+        if job:
+            if job.get("source_lang_override"):
+                return job["source_lang_override"]
+            if job.get("source_lang"):
+                return job["source_lang"]
+            if job.get("source_lang_detection_missing"):
+                return None
+
     return _guess_lang_from_text(getattr(req, "segments", None)) or "en"
 
 
@@ -351,18 +435,13 @@ def _unload_nllb():
     """Release NLLB VRAM so TTS model can reload."""
     global _nllb_device, _nllb_model, _nllb_tokenizer
     import gc
+    from services.model_manager import release_device_cache
+    device = _nllb_device
     _nllb_model = None
     _nllb_tokenizer = None
     _nllb_device = None
     gc.collect()
-    try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-            torch.mps.empty_cache()
-    except Exception:
-        pass
+    release_device_cache(device=device)
 
 
 def _should_unload_nllb() -> bool:
@@ -382,7 +461,18 @@ def _should_unload_nllb() -> bool:
 
 
 @router.post("/dub/translate")
+@consumer_generation
 async def dub_translate(req: TranslateRequest):
+    from core import diagnostic_reports
+    diagnostic_epoch = diagnostic_reports.inherited_grant()
+
+    async def _await_unit(start):
+        # Translation and refinement are descendants of this request/job,
+        # including an inherited known-OFF owner. Only a new operation may
+        # observe a new grant after another unit has awaited.
+        with diagnostic_reports.grant_scope(diagnostic_epoch):
+            return await start()
+
     try:
         provider = (req.provider if req.provider else os.environ.get("TRANSLATE_PROVIDER", "google")).lower()
         from services import translation_engines
@@ -392,10 +482,16 @@ async def dub_translate(req: TranslateRequest):
                 status_code=400,
                 content={"error": "Choose a supported translation engine."},
             )
+        _resolve_target_dialect(req)
         lang_code = TRANSLATE_CODES.get(req.target_lang, req.target_lang)
         api_key = os.environ.get("TRANSLATE_API_KEY", "")
         loop = asyncio.get_running_loop()
         src_lang = _resolve_source_lang(req)
+        if src_lang is None:
+            return JSONResponse(status_code=400, content={
+                "error": "Source language is unknown. Select the source language before translating.",
+                "code": "source_language_required",
+            })
 
         # Offline NLLB Transformer Translation
         if provider == "nllb":
@@ -409,10 +505,15 @@ async def dub_translate(req: TranslateRequest):
                 })
             flores_tgt = resolved[req.target_lang]
             flores_src = resolved[src_lang]
+            # Checked per request, cached weights included, so revocation
+            # applies; ModelLicenceNotAccepted → typed 403 (#2689).
+            from services.model_acceptance import ensure_accepted
+            ensure_accepted([_NLLB_REPO_ID])
 
             def _translate_nllb():
                 global _nllb_model, _nllb_tokenizer, _nllb_device
                 import torch
+                from services.model_manager import release_device_cache
                 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 
                 if torch.cuda.is_available():
@@ -471,6 +572,7 @@ async def dub_translate(req: TranslateRequest):
                         _nllb_model.to("cpu")
                         _nllb_device = "cpu"
                         inputs = {key: value.to("cpu") for key, value in inputs.items()}
+                        release_device_cache(device="mps")
                         tokens = _nllb_model.generate(
                             **inputs,
                             forced_bos_token_id=forced_bos_token_id,
@@ -520,9 +622,11 @@ async def dub_translate(req: TranslateRequest):
                                 continue
                             # A single unusually long row must not sink its
                             # neighbours. Clear a failed device allocation and
-                            # retain the established per-segment degradation.
-                            if torch.cuda.is_available():
-                                torch.cuda.empty_cache()
+                            # retain the established per-segment degradation —
+                            # on whichever accelerator the translator is on
+                            # (the ladder above picks CUDA or MPS, and a
+                            # CUDA-only flush missed the MPS case).
+                            release_device_cache(device=_nllb_device)
                             logger.warning(
                                 "NLLB batch of %d failed; retrying rows individually: %s",
                                 len(batch),
@@ -544,14 +648,14 @@ async def dub_translate(req: TranslateRequest):
 
                 return [results_by_index[index] for index in range(len(req.segments))]
 
-            translated = await loop.run_in_executor(_gpu_pool, _translate_nllb)
+            translated = await _await_unit(lambda: loop.run_in_executor(_gpu_pool, _translate_nllb))
             if _should_unload_nllb():
                 _unload_nllb()
             # Cinematic/Autofit refine + rate-ratio badges must run for NLLB too
             # (previously this returned before _maybe_cinematic, so a Cinematic
             # pick on NLLB silently produced plain Fast output). Unloading NLLB
             # first is fine — the refine LLM is a separate network provider.
-            return await _maybe_cinematic(translated, req, src_lang, loop)
+            return await _await_unit(lambda: _maybe_cinematic(translated, req, src_lang, loop))
 
         # LLM translation — resolves through the LLM Skills registry: per-skill
         # "Dub translation" override → global active provider (Settings → LLM
@@ -625,10 +729,10 @@ async def dub_translate(req: TranslateRequest):
             # the manual glossary still rides along — that costs no extra call.
             auto_ctx = None
             if auto_glossary_on:
-                auto_ctx = await loop.run_in_executor(
+                auto_ctx = await _await_unit(lambda: loop.run_in_executor(
                     _cpu_pool, _resolve_translation_context,
                     req, client, model_name, llm_timeout, src_lang,
-                )
+                ))
             merged_terms = tq.merge_glossary(req.glossary, (auto_ctx or {}).get("terms"))
             context_extra = tq.context_clause((auto_ctx or {}).get("theme", ""), merged_terms)
 
@@ -666,6 +770,7 @@ async def dub_translate(req: TranslateRequest):
                     f"You are a professional dubbing translator. "
                     f"Translate the user's text from {src_name} into "
                     f"{tgt_name}.{script_clause}{dia_clause} "
+                    f"{translation_style_brief(req)} "
                     f"Reply ONLY with the translated {tgt_name} text, do not "
                     f"add quotes, notes, headers, explanations, or commentary."
                 )
@@ -704,7 +809,9 @@ async def dub_translate(req: TranslateRequest):
                                 {"role": "user", "content": seg.text},
                             ],
                         )
-                        out_text = (res.choices[0].message.content or "").strip()
+                        from services.llm_backend import _strip_reasoning
+                        out_text = _strip_reasoning(res.choices[0].message.content or "",
+                                                    prompt=f"{sys_for_attempt}\n{seg.text}")
                         if not out_text:
                             last_err = "empty LLM response"
                             continue
@@ -737,7 +844,7 @@ async def dub_translate(req: TranslateRequest):
                                     source_lang=src_lang,
                                     target_lang=tgt_code,
                                     target_name=LANG_NAMES.get(tgt_code, tgt_code),
-                                    extra_clause=context_extra,
+                                    extra_clause="\n".join(filter(None, [context_extra, translation_style_brief(req)])),
                                 )
                             except Exception as e:  # noqa: BLE001
                                 logger.warning("reflect pass skipped for %s: %s",
@@ -760,34 +867,64 @@ async def dub_translate(req: TranslateRequest):
                 return {"id": seg.id, "text": seg.text,
                         "error": scrub_provider_error(last_err, api_key) or "llm-failed"}
 
-            tasks = [loop.run_in_executor(_cpu_pool, _translate_llm, seg) for seg in req.segments]
-            translated = await asyncio.gather(*tasks)
+            translated = await _await_unit(lambda: asyncio.gather(*[
+                loop.run_in_executor(_cpu_pool, _translate_llm, seg) for seg in req.segments
+            ]))
             translated.sort(key=lambda x: str(x["id"]))
             # provider="openai" is already an LLM translation — _maybe_cinematic
             # skips the reflect/adapt re-refine (already_llm) but still stamps
             # rate-ratio badges and runs the bounded Autofit fit pass. Before
             # this it returned here, so Cinematic/Autofit on the LLM engine did
             # nothing.
-            return await _maybe_cinematic(translated, req, src_lang, loop, already_llm=True)
+            return await _await_unit(lambda: _maybe_cinematic(translated, req, src_lang, loop, already_llm=True))
 
         # Offline Argos Translate
         if provider == "argos" or provider == "libretranslate":
+            # Windows ROCm 10: CTranslate2 must not load beside Torch (no import).
+            from core.windows_rocm.isolation_policy import argos_error
+
+            blocked = argos_error()
+            if blocked:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": blocked, "detail": {"code": "argos_runtime_unavailable", "message": blocked}},
+                )
             try:
                 import argostranslate  # noqa: F401
             except ImportError:
-                # Single-source the install command from the engine registry so
-                # this 400 and the proactive Install button in the Engine
-                # selector can never drift (see translation_engines.install_command).
                 from services.translation_engines import install_command
                 cmd = install_command("argos") or "uv pip install argostranslate"
-                friendly = (
-                    f"The '{provider}' translation engine needs the optional "
-                    f"`argostranslate` Python package, which isn't installed in "
-                    f"this backend. Install it with `{cmd}` "
-                    f"and restart the server, or "
-                    f"switch the Engine dropdown to another provider."
+                message = (
+                    f"The selected '{provider}' engine requires the optional "
+                    f"`argostranslate` Python package, but this backend does not have it. "
+                    f"Run `{cmd}` and restart the server, or choose another provider "
+                    f"from the Engine dropdown."
                 )
-                return JSONResponse(status_code=400, content={"error": friendly})
+                return JSONResponse(status_code=400, content={"error": message})
+            # Importing argostranslate.translate loads CTranslate2's native
+            # library, which hardened kernels may reject (#692). Try an
+            # in-place repair, then verify the import so the user gets an
+            # actionable 400 instead of an opaque failure mid-translate.
+            try:
+                from core.execstack import ensure_ctranslate2_loadable
+
+                ensure_ctranslate2_loadable()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("CTranslate2 repair before Argos failed: %s", exc)
+            try:
+                import argostranslate.translate  # noqa: F401
+            except Exception:  # noqa: BLE001
+                friendly = (
+                    f"Offline translation with '{provider}' is unavailable: its "
+                    f"CTranslate2 backend failed to start on this machine. Pick "
+                    f"NLLB (local) or an online provider in the Engine dropdown, "
+                    f"or reinstall the backend, and try again."
+                )
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": friendly, "detail": {"code": "argos_runtime_unavailable", "message": friendly}},
+                )
+
             target_codes = list(dict.fromkeys(
                 seg.target_lang if seg.target_lang else req.target_lang
                 for seg in req.segments
@@ -813,6 +950,9 @@ async def dub_translate(req: TranslateRequest):
                     },
                 )
 
+            import threading
+            argos_cancelled = threading.Event()
+
             def _translate_argos():
                 import argostranslate.translate
 
@@ -833,22 +973,32 @@ async def dub_translate(req: TranslateRequest):
                         )
                         results.append({"id": seg.id, "text": translated_text})
                     except Exception as e:
+                        if not argos_cancelled.is_set():
+                            from core import diagnostic_reports
+                            diagnostic_reports.capture_failure("translation", error=e)
                         results.append({"id": seg.id, "text": seg.text, "error": str(e)})
                 return results
 
-            translated = await loop.run_in_executor(_cpu_pool, _translate_argos)
+            try:
+                translated = await _await_unit(lambda: loop.run_in_executor(
+                    _cpu_pool, diagnostic_reports.bind_callable(_translate_argos)))
+            except asyncio.CancelledError:
+                argos_cancelled.set()
+                raise
             # Argos is the DEFAULT engine — routing it through _maybe_cinematic is
             # the headline fix: a user who picks Cinematic/Autofit on Argos now
             # gets the LLM refine + fit pass (and rate-ratio badges in Fast mode)
             # instead of silent plain-Fast output.
-            return await _maybe_cinematic(translated, req, src_lang, loop)
+            return await _await_unit(lambda: _maybe_cinematic(translated, req, src_lang, loop))
 
         # Legacy / API Deep_Translator logic.
         # Preflight the optional `deep_translator` dep once so we fail with a
         # single actionable error instead of N identical per-segment
         # ModuleNotFoundErrors that flood the UI's error badge.
+        from services.translation_apis import PAID_PROVIDERS, Translator as ApiTranslator
         try:
-            import deep_translator  # noqa: F401
+            if provider not in PAID_PROVIDERS:
+                import deep_translator  # noqa: F401
         except ImportError:
             # Same single-source install command as the Engine selector's Install
             # button (translation_engines.install_command) — google/deepl/
@@ -865,32 +1015,30 @@ async def dub_translate(req: TranslateRequest):
             )
             return JSONResponse(status_code=400, content={"error": friendly})
 
+        if provider == "amazon":
+            from services.translation_apis import AmazonConfigurationError, validate_amazon_configuration
+            try:
+                await _await_unit(lambda: asyncio.to_thread(validate_amazon_configuration))
+            except AmazonConfigurationError as exc:
+                return JSONResponse(status_code=409, content={"error": exc.public_message})
+
         src_arg = TRANSLATE_CODES.get(src_lang, src_lang) or "auto"
 
-        _proxies = {"http": None, "https": None}
+        # The free deep_translator clients go out directly: a system proxy
+        # meant for other traffic should not route (or break) these calls.
+        direct_proxies = {"http": None, "https": None}
+        # Server-side keys take precedence over the one sent with the request.
         _deepl_key = os.environ.get("DEEPL_API_KEY") or api_key
         _msft_key = os.environ.get("MICROSOFT_API_KEY") or api_key
 
         def _build_translator(src, tgt):
-            if provider == "deepl":
-                from deep_translator import DeeplTranslator
-                tr = DeeplTranslator(api_key=_deepl_key, source=src, target=tgt, use_free_api=False)
-                _custom = os.environ.get("DEEPL_BASE_URL")
-                if _custom:
-                    tr._base_url = _custom.rstrip("/") + "/"
-                return tr
+            if provider in PAID_PROVIDERS:
+                return ApiTranslator(provider, src, tgt, api_key=api_key)
             if provider == "mymemory":
                 from deep_translator import MyMemoryTranslator
-                return MyMemoryTranslator(source=src, target=tgt, proxies=_proxies)
-            if provider == "microsoft":
-                from deep_translator import MicrosoftTranslator
-                tr = MicrosoftTranslator(api_key=_msft_key, source=src, target=tgt, proxies=_proxies)
-                _custom = os.environ.get("MICROSOFT_BASE_URL")
-                if _custom:
-                    tr._base_url = _custom.rstrip("/") + "/translate?api-version=3.0"
-                return tr
+                return MyMemoryTranslator(source=src, target=tgt, proxies=direct_proxies)
             from deep_translator import GoogleTranslator
-            return GoogleTranslator(source=src, target=tgt, proxies=_proxies)
+            return GoogleTranslator(source=src, target=tgt, proxies=direct_proxies)
 
         def _translate_single(seg):
             seg_lc = (
@@ -922,14 +1070,19 @@ async def dub_translate(req: TranslateRequest):
             return {"id": seg.id, "text": seg.text,
                     "error": scrub_provider_error(last_err, _deepl_key or _msft_key or api_key) or "unknown"}
 
-        tasks = [loop.run_in_executor(_cpu_pool, _translate_single, seg) for seg in req.segments]
-        translated = await asyncio.gather(*tasks)
+        translated = await _await_unit(lambda: asyncio.gather(*[
+            loop.run_in_executor(_cpu_pool, _translate_single, seg) for seg in req.segments
+        ]))
         translated.sort(key=lambda x: str(x["id"]))
 
-        return await _maybe_cinematic(
+        return await _await_unit(lambda: _maybe_cinematic(
             translated, req, src_lang, loop,
-        )
+        ))
+    except ModelLicenceNotAccepted:
+        raise
     except Exception as e:
+        if diagnostic_epoch is not None:
+            diagnostic_reports.capture_failure("translation", error=e, expected_epoch=diagnostic_epoch)
         from core.public_errors import public_failure
 
         error = public_failure(
@@ -1234,7 +1387,7 @@ async def _maybe_cinematic(translated, req, src_lang, loop, *, already_llm=False
         target_lang=req.target_lang,
         glossary=req.glossary,
         directions=directions,
-        dialect_hint=dialect_hint,
+        dialect_hint="\n".join(filter(None, [dialect_hint, translation_style_brief(req)])),
         executor=_cpu_pool,
     )
     refined_by_id = {r["id"]: r for r in refined}
@@ -1283,7 +1436,14 @@ async def _maybe_cinematic(translated, req, src_lang, loop, *, already_llm=False
     }
 
 
+def translation_style_brief(req) -> str:
+    instructions = (getattr(req, "translation_instructions", None) or "").strip()
+    return ("User translation style brief (tone and wording only; preserve meaning, timing and output format): "
+            + json.dumps(instructions, ensure_ascii=False)) if instructions else ""
+
+
 @router.post("/dub/agent-fit")
+@consumer_generation
 async def dub_agent_fit(req: AgentFitRequest):
     """Rewrite rendered lines from real duration evidence.
 
@@ -1319,7 +1479,7 @@ async def dub_agent_fit(req: AgentFitRequest):
         ]
     budget = _cinematic_budget()
     try:
-        call = adjust_for_measured_slot_many(items, executor=_cpu_pool)
+        call = adjust_for_measured_slot_many(items, executor=_cpu_pool, translation_instructions=req.translation_instructions)
         rows = await asyncio.wait_for(call, timeout=budget) if budget and budget > 0 else await call
     except asyncio.TimeoutError:
         rows = {

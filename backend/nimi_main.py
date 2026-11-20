@@ -103,9 +103,19 @@ async def engines():
     for kind, contract in (("tts", "audio.synthesize"), ("asr", "audio.transcribe"), ("llm", "text.generate")):
         choice = choices.get(contract)
         ready = bool(choice and choice["state"] == "ready")
+        extra = (
+            {
+                "supports_cloning": True,
+                "supports_design": True,
+                "instruct_vocabulary": "freeform",
+                "expression_caps": {"emotion": "direction", "tags": []},
+            }
+            if kind == "tts"
+            else {}
+        )
         result[kind] = {"active": "nimi", "backends": [{"id": "nimi", "display_name": "Nimi",
             "available": ready, "reason": None if ready else "Configure this capability in Nimi AI settings",
-            "one_click_install": False}]}
+            "one_click_install": False, **extra}]}
     return result
 
 
@@ -209,6 +219,17 @@ for module in (projects, profiles, exports, glossary, pronunciation, describe_vo
     app.include_router(module.router)
 
 # Only App-owned preferences; old credentials and model installation are not exposed.
+from api import dependencies as _api_deps
+for _dep in (
+    _api_deps.require_consumer,
+    _api_deps.require_consumer_reads_admin_writes,
+    _api_deps.require_admin,
+    _api_deps.require_admin_action,
+    _api_deps.require_admin_media_action,
+    _api_deps.require_loopback,
+):
+    app.dependency_overrides[_dep] = lambda: None
+
 from api.routers import settings
 for route in settings.router.routes:
     if route.path in {'/api/settings/analytics', '/api/settings/db-backup', '/api/settings/history-retention', '/api/settings/dictation-refinement', '/api/settings/storage', '/api/settings/storage/temp/clear'}:

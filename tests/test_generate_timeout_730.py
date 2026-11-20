@@ -20,14 +20,9 @@ import threading
 
 import pytest
 
-
 @pytest.fixture
-def model_manager(monkeypatch):
-    for mod_name in ("core.config", "services.model_manager"):
-        if getattr(sys.modules.get(mod_name), "__file__", None) is None:
-            sys.modules.pop(mod_name, None)
-    import services.model_manager as mm
-    return mm
+def model_manager(fresh_model_manager):
+    return fresh_model_manager()
 
 
 def test_guard_times_out_resets_pool_and_restores_capacity(model_manager):
@@ -111,6 +106,7 @@ def test_router_timeout_alias_preserves_native_device_metadata(
     from api.routers.generation import _generate_timeout_s
 
     captured = {}
+    engine = object()
 
     def fake_timeout(text, **kwargs):
         captured.update(kwargs)
@@ -120,12 +116,14 @@ def test_router_timeout_alias_preserves_native_device_metadata(
 
     assert _generate_timeout_s(
         "test",
+        engine=engine,
         execution_device="vulkan",
         min_vram_gb=6.0,
         hardware_family="cuda",
         vram_gb=4.0,
     ) == 600.0
     assert captured == {
+        "engine": engine,
         "execution_device": "vulkan",
         "min_vram_gb": 6.0,
         "hardware_family": "cuda",

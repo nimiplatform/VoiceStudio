@@ -1,4 +1,4 @@
-import { LANG_CODES } from '../../../../../../frontend/src/utils/languages';
+import { translationTargetCode } from '@/lib/translation-targets';
 import { restoreDubDraft } from '../dub/dub-draft';
 import type { DubSession } from '../dub/dub-session';
 export interface DubProject {
@@ -33,6 +33,7 @@ export function projectSession(project: DubProject, defaults: DubSession): DubSe
       reflectPass: s.reflectPass,
       condenseSuggest: s.condenseSuggest,
       dialect: s.dubDialect,
+      translationInstructions: s.translationInstructions,
       exportOptions: {
         ...(typeof s.exportOptions === 'object' && s.exportOptions ? s.exportOptions : {}),
         preserveBg: s.preserveBg,
@@ -86,6 +87,7 @@ export function projectPayload(session: DubSession, name: string) {
       reflectPass: session.reflectPass,
       condenseSuggest: session.condenseSuggest,
       dubDialect: session.dialect,
+      translationInstructions: session.translationInstructions,
       exportOptions: session.exportOptions,
       ...(session.exportOptions
         ? {
@@ -112,7 +114,7 @@ export function projectPayload(session: DubSession, name: string) {
       voiceMatch: session.voiceMatch,
       generatedTiming: session.generatedTiming,
       segHashesByLang: session.fingerprintsByLang,
-      dubLangCode: LANG_CODES.find((lang) => lang.label === session.target)?.code || 'auto',
+      dubLangCode: translationTargetCode(session.target) || 'auto',
       dubSourceLangCode: session.sourceLang,
       dubTracks: session.tracks,
       dubStep: session.phase,

@@ -1,12 +1,20 @@
+import { registerSiteBrowser } from './site-browser';
+import { portableFilename } from './portable-filename';
 import { saveFiltersFor } from './save-filters';
 import { resolveBackendDownloadUrl } from './backend-download';
 import {
   assertMediaTool,
   authorizeMediaTool,
   authorizeModelsDirectory,
+  authorizeModelsDirectoryReadOnly,
 } from './media-authorization';
-import { isTrustedRenderer } from './trusted-renderer';
-import { writeFile } from 'node:fs/promises';
+import {
+  assertTrustedMainFrame as trustedIpcMainFrame,
+  assertTrustedTopLevel as trustedTopLevel,
+  trustedOwner,
+} from './trusted-ipc';
+import { replaceFile } from './replace-file';
+import { encodeDownloadFailure, MAX_FAILURE_BODY_CHARS } from '../shared/download-failure';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +28,9 @@ import {
   systemPreferences,
   type IpcMainInvokeEvent,
 } from 'electron';
-import type { BackendSupervisor } from './business-backend';
+import type { BackendSupervisor as BusinessBackendSupervisor } from './business-backend';
+import type { BackendSupervisor as UpstreamBackendSupervisor } from './backend';
+type BackendSupervisor = BusinessBackendSupervisor | UpstreamBackendSupervisor;
 import { extractWordScript } from './script-import';
 import type {
   BackendStatus,
@@ -40,22 +50,42 @@ import { inspectDataRelocation, relocateDataDirectory } from './data-relocation'
 import { createUninstallPlan, scanUninstallTargets, type UninstallRoots } from './uninstall-data';
 import { scheduleUninstallCleanup } from './uninstall-cleanup';
 import { sendToLiveWindow } from './window-safety';
+import {
+  retainSecurityScopedDirectory,
+  securityScopedDialogOptions,
+  withSecurityScopedBookmark,
+} from './security-scoped-files';
 
 export const CHANNELS = {
   permissionsGetState: 'permissions:getState',
   permissionsOpenSettings: 'permissions:openSettings',
   filesAuthorizeMediaTool: 'files:authorizeMediaTool',
   filesAuthorizeModelsDirectory: 'files:authorizeModelsDirectory',
+  filesChooseEngineModelDirectory: 'files:chooseEngineModelDirectory',
   filesExtractScript: 'files:extractScript',
   backendGetStatus: 'backend:getStatus',
   backendAcknowledgeCrash: 'backend:acknowledgeCrash',
   backendRestart: 'backend:restart',
+  backendRestartOnCpu: 'backend:restartOnCpu',
   backendSetupRuntime: 'backend:setupRuntime',
   backendCleanSetupRuntime: 'backend:cleanSetupRuntime',
+  backendSetupRuntimeOnCpu: 'backend:setupRuntimeOnCpu',
   backendSetRuntimeRegion: 'backend:setRuntimeRegion',
   backendChooseRuntimeLocation: 'backend:chooseRuntimeLocation',
   backendUseDefaultRuntimeLocation: 'backend:useDefaultRuntimeLocation',
+  backendGetPythonRuntime: 'backend:getPythonRuntime',
+  backendChoosePythonRuntime: 'backend:choosePythonRuntime',
+  backendUseManagedPython: 'backend:useManagedPython',
+  backendDiscoverPythonRuntimes: 'backend:discoverPythonRuntimes',
+  backendUseDiscoveredPythonRuntime: 'backend:useDiscoveredPythonRuntime',
+  backendConfirmPythonRuntime: 'backend:confirmPythonRuntime',
+  backendPlanPythonRepair: 'backend:planPythonRepair',
+  backendInstallPythonRepair: 'backend:installPythonRepair',
+  backendPythonRepairProgress: 'backend:pythonRepairProgress',
   backendGetConnection: 'backend:getConnection',
+  backendHostSnapshot: 'backend:hostSnapshot',
+  backendSetupDiagnostics: 'backend:setupDiagnostics',
+  backendCheckSetupConnection: 'backend:checkSetupConnection',
   backendTestRemote: 'backend:testRemote',
   backendUseRemote: 'backend:useRemote',
   backendUseLocal: 'backend:useLocal',
@@ -145,7 +175,7 @@ function assertSaveAudioRequest(value: unknown): SaveAudioRequest {
   }
   return {
     url: assertString(req.url, 'audio url'),
-    suggestedName: assertString(req.suggestedName, 'file name'),
+    suggestedName: portableFilename(assertString(req.suggestedName, 'file name')),
     method: req.method,
   };
 }
@@ -156,35 +186,23 @@ function assertSaveDataRequest(value: unknown): SaveDataRequest {
   if (!(req.data instanceof Uint8Array)) throw new Error('Invalid file data');
   return {
     data: req.data,
-    suggestedName: assertString(req.suggestedName, 'file name'),
+    suggestedName: portableFilename(assertString(req.suggestedName, 'file name')),
   };
 }
 
-function assertTrustedMainFrame(
+export function assertTrustedMainFrame(
   event: IpcMainInvokeEvent,
   owner: BrowserWindow | null,
+  message?: string,
 ): asserts owner is BrowserWindow {
-  if (
-    !owner ||
-    event.sender !== owner.webContents ||
-    event.senderFrame !== owner.webContents.mainFrame ||
-    !isTrustedRenderer(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL)
-  ) {
-    throw new Error('Untrusted main-frame request');
-  }
+  // One implementation lives in trusted-ipc.ts; the name stays exported for the
+  // callers that already import it from here.
+  trustedIpcMainFrame(event, owner, message);
 }
 
 /** Read-only connection metadata is also needed by trusted utility windows. */
 function assertTrustedTopLevelFrame(event: IpcMainInvokeEvent): void {
-  const owner = windowFor(event);
-  if (
-    !owner ||
-    event.sender !== owner.webContents ||
-    event.senderFrame !== owner.webContents.mainFrame ||
-    !isTrustedRenderer(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL)
-  ) {
-    throw new Error('Untrusted top-level request');
-  }
+  trustedTopLevel(event);
 }
 
 async function backendDataDirectory(supervisor: BackendSupervisor): Promise<string> {
@@ -246,20 +264,26 @@ async function resetRoots(supervisor: BackendSupervisor): Promise<ResetRoots> {
       signal: AbortSignal.timeout(5000),
     }),
   ]);
-  if (!infoResponse.ok || !modelsResponse.ok)
+  if (!infoResponse.ok)
     throw new Error('Backend storage state is unavailable');
   const info = (await infoResponse.json()) as {
     app_version?: unknown;
     data_dir?: unknown;
     crash_log_path?: unknown;
   };
-  const models = (await modelsResponse.json()) as {
-    configured?: unknown;
-    effective?: unknown;
-    default?: unknown;
-  };
+  const models = modelsResponse.ok
+    ? ((await modelsResponse.json()) as {
+        configured?: unknown;
+        effective?: unknown;
+        default?: unknown;
+      })
+    : {};
   const data = info.data_dir;
-  const modelPath = models.configured || models.effective || models.default;
+  const modelPath =
+    models.configured ||
+    models.effective ||
+    models.default ||
+    (typeof data === 'string' && isAbsolute(data) ? join(data, 'models') : undefined);
   if (
     typeof info.app_version !== 'string' ||
     typeof data !== 'string' ||
@@ -283,18 +307,34 @@ async function uninstallRoots(supervisor: BackendSupervisor): Promise<UninstallR
   return {
     data: roots.data,
     environment: app.getPath('userData'),
-    runtimeEnvironment: supervisor.ownedRuntimeRoot,
+    runtimeEnvironment: supervisor.ownedRuntimeEntries,
     logs: app.getPath('logs'),
     userEnvironment: join(homedir(), '.config', 'omnivoice'),
     models: roots.models,
   };
 }
 
+/** The failed response's status and body, encoded so the renderer can show
+ *  the backend's own `detail` instead of a bare status code (#2616). */
+async function downloadFailureMessage(res: Response): Promise<string> {
+  let body = '';
+  try {
+    body = (await res.text()).slice(0, MAX_FAILURE_BODY_CHARS);
+  } catch {
+    // Unreadable body: the status alone still goes through.
+  }
+  return encodeDownloadFailure({ status: res.status, statusText: res.statusText, body });
+}
+
 export function registerIpc(
   supervisor: BackendSupervisor,
   getMainWindow: () => BrowserWindow | null,
   exitForUninstall: () => Promise<void> = async () => app.exit(0),
+  runOperation: <T>(work: () => T) => T = (work) => work(),
 ): void {
+  const handle: typeof ipcMain.handle = (channel, listener) =>
+    ipcMain.handle(channel, (event, ...args) => runOperation(() => listener(event, ...args)));
+  registerSiteBrowser(getMainWindow);
   let maintenanceBusy = false;
   let relocationSelection: {
     authorization: string;
@@ -304,36 +344,36 @@ export function registerIpc(
   } | null = null;
   supervisor.subscribe((status: BackendStatus) => broadcast(CHANNELS.backendStatus, status));
 
-  ipcMain.handle(CHANNELS.permissionsGetState, (event) => {
+  handle(CHANNELS.permissionsGetState, (event) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     return nativePermissions();
   });
-  ipcMain.handle(CHANNELS.permissionsOpenSettings, (event, kind: unknown) => {
+  handle(CHANNELS.permissionsOpenSettings, (event, kind: unknown) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     return openPermissionSettings(kind);
   });
 
-  ipcMain.handle(CHANNELS.backendGetStatus, (): BackendStatus => supervisor.status);
-  ipcMain.handle(CHANNELS.backendAcknowledgeCrash, (event) => {
+  handle(CHANNELS.backendGetStatus, (): BackendStatus => supervisor.status);
+  handle(CHANNELS.backendAcknowledgeCrash, (event) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     return supervisor.acknowledgeLastCrash();
   });
-  ipcMain.handle(CHANNELS.backendGetConnection, () => supervisor.connection);
-  ipcMain.handle(CHANNELS.backendWebsocketUrl, async (event, raw: unknown) => {
+  handle(CHANNELS.backendGetConnection, () => supervisor.connection);
+  handle(CHANNELS.backendWebsocketUrl, async (event, raw: unknown) => {
     assertTrustedTopLevelFrame(event);
     if (raw !== '/ws/transcribe' && raw !== '/ws/events' && raw !== '/ws/tts')
       throw new Error('Unsupported backend WebSocket path');
     return supervisor.websocketUrl(raw);
   });
-  ipcMain.handle(CHANNELS.maintenanceScanReset, async (event) => {
+  handle(CHANNELS.maintenanceScanReset, async (event) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     return scanResetScopes(await resetRoots(supervisor));
   });
-  ipcMain.handle(CHANNELS.maintenancePurgeReset, async (event, raw: unknown) => {
+  handle(CHANNELS.maintenancePurgeReset, async (event, raw: unknown) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (
@@ -360,17 +400,21 @@ export function registerIpc(
       maintenanceBusy = false;
     }
   });
-  ipcMain.handle(CHANNELS.maintenanceChooseDataDirectory, async (event) => {
+  handle(CHANNELS.maintenanceChooseDataDirectory, async (event) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (supervisor.connection.remote) throw new Error('local_only');
     if (!supervisor.status.managed) throw new Error('backend_not_managed');
     const source = await backendDataDirectory(supervisor);
-    const picked = await dialog.showOpenDialog(owner, {
-      defaultPath: dirname(source),
-      properties: ['openDirectory', 'createDirectory'],
-    });
+    const picked = await dialog.showOpenDialog(
+      owner,
+      securityScopedDialogOptions<Electron.OpenDialogOptions>({
+        defaultPath: dirname(source),
+        properties: ['openDirectory', 'createDirectory'],
+      }),
+    );
     if (picked.canceled || !picked.filePaths[0]) return null;
+    retainSecurityScopedDirectory(picked);
     const plan = await inspectDataRelocation(source, picked.filePaths[0]);
     relocationSelection = {
       authorization: randomUUID(),
@@ -380,7 +424,7 @@ export function registerIpc(
     };
     return { ...plan, authorization: relocationSelection.authorization };
   });
-  ipcMain.handle(CHANNELS.maintenanceRelocateDataDirectory, async (event, raw: unknown) => {
+  handle(CHANNELS.maintenanceRelocateDataDirectory, async (event, raw: unknown) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (
@@ -415,13 +459,13 @@ export function registerIpc(
       maintenanceBusy = false;
     }
   });
-  ipcMain.handle(CHANNELS.maintenanceScanUninstall, async (event) => {
+  handle(CHANNELS.maintenanceScanUninstall, async (event) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (supervisor.connection.remote) throw new Error('local_only');
     return scanUninstallTargets(await uninstallRoots(supervisor));
   });
-  ipcMain.handle(CHANNELS.maintenancePurgeUninstall, async (event, includeModels: unknown) => {
+  handle(CHANNELS.maintenancePurgeUninstall, async (event, includeModels: unknown) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (typeof includeModels !== 'boolean') throw new Error('invalid_uninstall_request');
@@ -437,7 +481,7 @@ export function registerIpc(
       await supervisor.shutdown();
       stopped = true;
       await new Promise((resolve) => setTimeout(resolve, 600));
-      await scheduleUninstallCleanup(plan.paths);
+      await scheduleUninstallCleanup(plan.targets);
       await exitForUninstall();
       return { scheduled: true, size_bytes: plan.size_bytes };
     } catch (error) {
@@ -446,44 +490,71 @@ export function registerIpc(
       throw error;
     }
   });
-  ipcMain.handle(CHANNELS.backendRestart, () => supervisor.restart());
-  ipcMain.handle(CHANNELS.filesExtractScript, (_event, input: unknown) => extractWordScript(input));
+  handle(CHANNELS.backendRestart, (event: IpcMainInvokeEvent) => {
+    // It stops and restarts the backend: only the app's own window may ask.
+    assertTrustedMainFrame(event, getMainWindow());
+    return supervisor.restart();
+  });
+  handle(CHANNELS.filesExtractScript, (_event, input: unknown) => extractWordScript(input));
 
-  ipcMain.handle(CHANNELS.filesAuthorizeMediaTool, async (event, raw: unknown) => {
+  handle(CHANNELS.filesAuthorizeMediaTool, async (event, raw: unknown) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     const kind = assertMediaTool(raw);
-    const picked = await dialog.showOpenDialog(owner, {
-      properties: ['openFile'],
-    });
+    const picked = await dialog.showOpenDialog(
+      owner,
+      securityScopedDialogOptions<Electron.OpenDialogOptions>({
+        properties: ['openFile'],
+      }),
+    );
     if (picked.canceled || !picked.filePaths[0]) return null;
+    retainSecurityScopedDirectory(picked);
     return authorizeMediaTool(await backendDataDirectory(supervisor), picked.filePaths[0], kind);
   });
 
-  ipcMain.handle(CHANNELS.filesAuthorizeModelsDirectory, async (event, raw: unknown = false) => {
+  handle(CHANNELS.filesAuthorizeModelsDirectory, async (event, raw: unknown = false) => {
     const owner = getMainWindow();
     assertTrustedMainFrame(event, owner);
     if (typeof raw !== 'boolean') throw new Error('Invalid models-directory request');
     let selected = '';
     if (!raw) {
-      const picked = await dialog.showOpenDialog(owner, {
-        properties: ['openDirectory', 'createDirectory'],
-      });
+      const picked = await dialog.showOpenDialog(
+        owner,
+        securityScopedDialogOptions<Electron.OpenDialogOptions>({
+          properties: ['openDirectory', 'createDirectory'],
+        }),
+      );
       if (picked.canceled || !picked.filePaths[0]) return null;
+      retainSecurityScopedDirectory(picked);
       selected = picked.filePaths[0];
     }
     return authorizeModelsDirectory(await backendDataDirectory(supervisor), selected);
   });
+  handle(CHANNELS.filesChooseEngineModelDirectory, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    const owner = getMainWindow();
+    assertTrustedMainFrame(event, owner);
+    if (supervisor.connection.remote) throw new Error('Local model selection requires a local backend');
+    if (typeof raw !== 'string' || !['omnivoice', 'mlx-audio'].includes(raw))
+      throw new Error('Unsupported engine local model selector');
+    const picked = await dialog.showOpenDialog(owner,
+      securityScopedDialogOptions<Electron.OpenDialogOptions>({ properties: ['openDirectory'] }),
+    );
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    retainSecurityScopedDirectory(picked);
+    const dataDirectory = await backendDataDirectory(supervisor);
+    if (supervisor.connection.remote) throw new Error('Local model selection requires a local backend');
+    return authorizeModelsDirectoryReadOnly(dataDirectory, picked.filePaths[0], raw);
+  });
 
-  ipcMain.handle(CHANNELS.filesSaveAudio, async (event, raw: unknown): Promise<SaveAudioResult> => {
+  handle(CHANNELS.filesSaveAudio, async (event, raw: unknown): Promise<SaveAudioResult> => {
     const owner = windowFor(event) ?? getMainWindow();
     assertTrustedMainFrame(event, owner);
     const req = assertSaveAudioRequest(raw);
     const source = resolveBackendDownloadUrl(req.url, supervisor.baseUrl);
-    const options: Electron.SaveDialogOptions = {
+    const options = securityScopedDialogOptions<Electron.SaveDialogOptions>({
       defaultPath: req.suggestedName,
       filters: saveFiltersFor(req.suggestedName),
-    };
+    });
     const picked = owner
       ? await dialog.showSaveDialog(owner, options)
       : await dialog.showSaveDialog(options);
@@ -493,31 +564,40 @@ export function registerIpc(
       headers: supervisor.requestHeaders(),
       bypassCustomProtocolHandlers: true,
     });
-    if (!res.ok) throw new Error(`Could not download the audio (HTTP ${res.status})`);
-    await writeFile(picked.filePath, Buffer.from(await res.arrayBuffer()));
+    if (!res.ok) throw new Error(await downloadFailureMessage(res));
+    await withSecurityScopedBookmark(picked.bookmark, async () =>
+      replaceFile(picked.filePath, Buffer.from(await res.arrayBuffer())),
+    );
     return { canceled: false, path: picked.filePath };
   });
 
-  ipcMain.handle(CHANNELS.filesSaveData, async (event, raw: unknown): Promise<SaveAudioResult> => {
+  handle(CHANNELS.filesSaveData, async (event, raw: unknown): Promise<SaveAudioResult> => {
     const owner = windowFor(event) ?? getMainWindow();
     assertTrustedMainFrame(event, owner);
     const req = assertSaveDataRequest(raw);
-    const picked = await dialog.showSaveDialog(owner, {
-      defaultPath: req.suggestedName,
-      filters: saveFiltersFor(req.suggestedName),
-    });
+    const picked = await dialog.showSaveDialog(
+      owner,
+      securityScopedDialogOptions<Electron.SaveDialogOptions>({
+        defaultPath: req.suggestedName,
+        filters: saveFiltersFor(req.suggestedName),
+      }),
+    );
     if (picked.canceled || !picked.filePath) return { canceled: true };
-    await writeFile(picked.filePath, req.data);
+    await withSecurityScopedBookmark(picked.bookmark, () => replaceFile(picked.filePath, req.data));
     return { canceled: false, path: picked.filePath };
   });
 
-  ipcMain.handle(CHANNELS.filesRevealPath, (_event, raw: unknown) => {
+  handle(CHANNELS.filesRevealPath, (event, raw: unknown) => {
+    const owner = getMainWindow();
+    assertTrustedMainFrame(event, owner);
     const path = assertString(raw, 'path');
     if (!isAbsolute(path)) throw new Error('revealPath needs an absolute path');
     shell.showItemInFolder(path);
   });
 
-  ipcMain.handle(CHANNELS.filesOpenExternal, async (_event, raw: unknown) => {
+  handle(CHANNELS.filesOpenExternal, async (event, raw: unknown) => {
+    const owner = getMainWindow();
+    assertTrustedMainFrame(event, owner);
     const target = assertString(raw, 'url');
     if (isAbsolute(target)) {
       const failure = await shell.openPath(target);
@@ -532,26 +612,27 @@ export function registerIpc(
   });
 
   ipcMain.on(CHANNELS.windowMinimize, (event) => {
-    (windowFor(event) ?? getMainWindow())?.minimize();
+    trustedOwner(event, windowFor(event) ?? getMainWindow())?.minimize();
   });
   ipcMain.on(CHANNELS.windowToggleMaximize, (event) => {
-    const win = windowFor(event) ?? getMainWindow();
+    const win = trustedOwner(event, windowFor(event) ?? getMainWindow());
     if (!win) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
   ipcMain.on(CHANNELS.windowClose, (event) => {
-    (windowFor(event) ?? getMainWindow())?.close();
+    trustedOwner(event, windowFor(event) ?? getMainWindow())?.close();
   });
-  ipcMain.handle(CHANNELS.windowIsMaximized, (event) => {
-    return (windowFor(event) ?? getMainWindow())?.isMaximized() ?? false;
+  handle(CHANNELS.windowIsMaximized, (event) => {
+    const owner = windowFor(event);
+    assertTrustedMainFrame(event, owner);
+    return owner.isMaximized();
   });
 }
 
 /** Push `window:maximized` to the window renderer after maximize state changes. */
 export function wireWindowMaximizeEvents(win: BrowserWindow): void {
-  const send = (maximized: boolean) =>
-    sendToLiveWindow(win, CHANNELS.windowMaximized, maximized);
+  const send = (maximized: boolean) => sendToLiveWindow(win, CHANNELS.windowMaximized, maximized);
   win.on('maximize', () => send(true));
   win.on('unmaximize', () => send(false));
 }

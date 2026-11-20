@@ -1,5 +1,6 @@
 """Unit tests for dub_translate — no network, pure helpers + monkeypatched translator."""
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -10,6 +11,35 @@ def test_translate_codes_cover_popular_iso():
     popular = ['en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'zh', 'ja', 'ko', 'ar', 'hi']
     for code in popular:
         assert code in TRANSLATE_CODES, f"{code} missing from TRANSLATE_CODES"
+
+
+_ARGOS_CASES = {
+    "plain codes": [("en", "en"), ("zh", "zh"), ("ja", "ja")],
+    "region or script tags": [("pt-BR", "pt"), ("zh-CN", "zh"), ("cmn-Hans", "zh"), ("EN-gb", "en")],
+    "ui names": [("Chinese", "zh"), ("chinese (simplified)", "zh"), ("MANDARIN", "zh")],
+    "iso 639-3": [("zho", "zh"), ("cmn", "zh")],
+    "retired codes": [("in", "id"), ("iw", "he"), ("fil", "tl")],
+    "padding": [(" de ", "de"), ("\tfr\n", "fr"), ("\n es-MX \t", "es")],
+}
+
+
+@pytest.mark.parametrize(
+    "raw,want",
+    [pair for group in _ARGOS_CASES.values() for pair in group],
+)
+def test_argos_lang_code_maps_to_base_code(raw, want):
+    from services.translation_engines import argos_lang_code
+
+    assert argos_lang_code(raw) == want
+
+
+@pytest.mark.parametrize("raw", ["", " \t\n", "Chinese (", "q", "12", "en us", "english!"])
+def test_argos_lang_code_rejects_what_is_not_a_language(raw):
+    from services.translation_engines import argos_lang_code
+
+    with pytest.raises(ValueError) as caught:
+        argos_lang_code(raw)
+    assert str(caught.value) == "Choose a valid source and target language"
 
 
 def test_flores_codes_cover_core_languages():
@@ -127,6 +157,66 @@ async def test_nllb_batches_segments_by_target_language(monkeypatch):
     assert response["translated"][2]["text"].startswith("spa_Latn:")
 
 
+@pytest.mark.asyncio
+async def test_nllb_mps_fallback_releases_the_old_allocator(monkeypatch):
+    from unittest.mock import Mock
+
+    import torch
+    from api.routers import dub_translate
+    from schemas.requests import TranslateRequest
+    from services import model_manager, translation_engines
+
+    class Tensor:
+        def __init__(self, values):
+            self.values = values
+
+        def to(self, device):
+            return self
+
+    class Tokenizer:
+        def __call__(self, texts, **kwargs):
+            return {"input_ids": Tensor(texts)}
+
+        def convert_tokens_to_ids(self, target):
+            return target
+
+        def batch_decode(self, tokens, **kwargs):
+            return tokens
+
+    class Model:
+        def __init__(self):
+            self.device = "mps"
+
+        def to(self, device):
+            self.device = device
+            return self
+
+        def generate(self, *, input_ids, **kwargs):
+            if self.device == "mps":
+                raise RuntimeError("MPS allocation failed")
+            return [f"translated:{text}" for text in input_ids.values]
+
+    flushed = Mock()
+    monkeypatch.setattr(model_manager, "release_device_cache", flushed)
+    monkeypatch.setattr(dub_translate, "_nllb_tokenizer", Tokenizer())
+    monkeypatch.setattr(dub_translate, "_nllb_model", Model())
+    monkeypatch.setattr(dub_translate, "_nllb_device", "mps")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr(translation_engines, "is_installed", lambda _: True)
+    monkeypatch.setattr(translation_engines, "is_ready", lambda _: True)
+    monkeypatch.setenv("OMNIVOICE_UNLOAD_NLLB", "0")
+
+    response = await dub_translate.dub_translate(
+        TranslateRequest(
+            provider="nllb", source_lang="en", target_lang="de",
+            segments=[{"id": "1", "text": "hello"}],
+        )
+    )
+    assert response["translated"][0]["text"] == "translated:hello"
+    assert dub_translate._nllb_device == "cpu"
+    flushed.assert_called_once_with(device="mps")
+
 def test_resolve_source_lang_priority(monkeypatch):
     from api.routers import dub_translate
 
@@ -148,6 +238,57 @@ def test_resolve_source_lang_priority(monkeypatch):
     # No job, no explicit → default en
     assert dub_translate._resolve_source_lang(Req()) == 'en'
     assert dub_translate._resolve_source_lang(Req(jid='missing')) == 'en'
+
+
+def test_source_language_request_and_job_precedence(monkeypatch):
+    from api.routers import dub_translate
+
+    job = {
+        'source_lang_override': 'pt',
+        'source_lang': 'de',
+        'source_lang_detection_missing': True,
+    }
+    monkeypatch.setattr(dub_translate, '_get_job', lambda _: job)
+
+    request = SimpleNamespace(source_lang=None, job_id='dub-1', segments=[])
+    assert dub_translate._resolve_source_lang(request) == 'pt'
+    request.source_lang = 'fr'
+    assert dub_translate._resolve_source_lang(request) == 'fr'
+
+    request.source_lang = None
+    job['source_lang_override'] = None
+    job['source_lang'] = None
+    assert dub_translate._resolve_source_lang(request) is None
+
+
+@pytest.mark.parametrize(
+    'text, expected',
+    [
+        ('\u304b\u306a\u4ea4\u3058\u308a', 'ja'),
+        ('\ud55c\uae00 \ubb38\uc7a5', 'ko'),
+        ('\u4e2d\u6587\u53e5\u5b50', 'zh'),
+        ('Пример текста', 'ru'),
+        ('نص عربي', 'ar'),
+        ('ordinary Latin words', 'en'),
+    ],
+)
+def test_source_language_script_fallback(text, expected):
+    from api.routers import dub_translate
+
+    request = SimpleNamespace(segments=[SimpleNamespace(text=text)])
+    assert dub_translate._resolve_source_lang(request) == expected
+
+
+def test_source_language_guess_checks_only_first_eight_segments():
+    from api.routers import dub_translate
+
+    request = SimpleNamespace(
+        segments=[SimpleNamespace(text='plain') for _ in range(8)]
+        + [SimpleNamespace(text='Кириллица')]
+    )
+    assert dub_translate._resolve_source_lang(request) == 'en'
+    request.segments = []
+    assert dub_translate._resolve_source_lang(request) == 'en'
 
 
 class _FakeSeg:
@@ -784,3 +925,103 @@ async def test_openai_env_fallback_still_works(monkeypatch):
     resp = await dub_translate.dub_translate(req)
     assert resp["translated"][0]["text"] == "hola mundo"
     assert calls and calls[0]["model"] == "env-model"
+
+@pytest.mark.asyncio
+async def test_argos_native_loader_error_does_not_expose_paths(monkeypatch):
+    import builtins
+    from core import execstack
+    from api.routers.dub_translate import dub_translate
+    from schemas.requests import TranslateRequest
+    _install_fake_argos(monkeypatch)
+    private = '/home/private-user/secrets/native/library.so'
+    monkeypatch.setattr(execstack, 'ensure_ctranslate2_loadable', lambda: (False, private))
+    original = builtins.__import__
+    def fail_native(name, *args, **kwargs):
+        if name == 'argostranslate.translate':
+            raise OSError(private)
+        return original(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, '__import__', fail_native)
+    response = await dub_translate(TranslateRequest(provider='argos', source_lang='en', target_lang='es', segments=[{'id':'1','text':'Hello'}]))
+    assert response.status_code == 400
+    assert private.encode() not in response.body
+    assert b'CTranslate2' in response.body and b'reinstall' in response.body
+    import json
+    assert json.loads(response.body)['detail']['code'] == 'argos_runtime_unavailable'
+
+
+@pytest.mark.parametrize("raw", [
+    "chinese (traditional)", "Chinese (Traditional)", "zh-Hant-TW", "zh_Hant", "ZH-tw",
+    "cmn-Hant", "zho-HK", "zh_MO",
+])
+def test_argos_lang_code_points_traditional_chinese_to_nllb(raw):
+    from services.translation_engines import argos_lang_code
+
+    with pytest.raises(ValueError, match="Traditional Chinese.*NLLB"):
+        argos_lang_code(raw)
+
+
+@pytest.mark.parametrize("raw", ["zh_CN", "zh_Hans", "cmn_Hans", "zho_CN"])
+def test_argos_lang_code_underscore_simplified_locales_are_chinese(raw):
+    from services.translation_engines import argos_lang_code
+
+    assert argos_lang_code(raw) == "zh"
+
+
+@pytest.mark.asyncio
+async def test_argos_batch_retry_reports_unsupported_script(tmp_path, monkeypatch):
+    from api.routers import batch
+    from services import asr_backend, translation_engines
+    from fastapi import HTTPException
+    source = tmp_path / "source.mp4"
+    source.touch()
+    monkeypatch.setattr(batch, "_jobs", {"retry-script": {
+        "status": "failed", "video_path": str(source), "source_lang": "en",
+        "langs": ["zh-TW"], "translation_provider": "argos",
+    }})
+    monkeypatch.setattr(batch, "_batch_voice", lambda value: None)
+    monkeypatch.setattr(asr_backend, "asr_model_missing_error", lambda: None)
+    monkeypatch.setattr(translation_engines, "is_ready", lambda provider: True)
+    def packs(source, targets):
+        for target in targets:
+            translation_engines.argos_lang_code(target)
+    monkeypatch.setattr(translation_engines, "argos_pack_status", packs)
+    with pytest.raises(HTTPException) as err:
+        await batch.retry_batch_job("retry-script")
+    assert err.value.status_code == 422
+    assert "NLLB" in err.value.detail
+
+
+# Latin, Hawaiian and Breton have no NLLB-200 language; they must be rejected
+# with the "unsupported language" 400 rather than guessed.
+_NLLB_UNSUPPORTED = {"la", "haw", "br"}
+
+
+def _picker_codes() -> set[str]:
+    import re
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "electron/src/shared/utils/languages.js").read_text(encoding="utf-8")
+    codes = set(re.findall(r"\{ code: '([^']+)'", src))
+    assert len(codes) > 80
+    return codes
+
+
+def test_nllb_resolves_every_dub_source_and_target_picker_code():
+    from api.routers.dub_core import _DUB_SOURCE_LANG_CODES
+    from api.routers.dub_translate import _nllb_language
+    from transformers.models.nllb.tokenization_nllb import FAIRSEQ_LANGUAGE_CODES
+
+    codes = set(_DUB_SOURCE_LANG_CODES) | {c.lower() for c in _picker_codes()}
+    resolved = {code: _nllb_language(code) for code in codes}
+    assert {c for c, v in resolved.items() if v is None} == _NLLB_UNSUPPORTED
+    assert all(v in FAIRSEQ_LANGUAGE_CODES for v in resolved.values() if v)
+
+
+def test_nllb_script_variants_and_aliases():
+    from api.routers.dub_translate import _nllb_language
+
+    assert _nllb_language("pa") == "pan_Guru"
+    assert _nllb_language("sr") == "srp_Cyrl"
+    assert _nllb_language("no") == _nllb_language("nb") == "nob_Latn"
+    assert _nllb_language("jw") == "jav_Latn"
+    assert _nllb_language("ne") == "npi_Deva"

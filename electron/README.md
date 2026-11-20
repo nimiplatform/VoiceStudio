@@ -1,19 +1,35 @@
-# VoiceStudio — Electron shell (preview)
+# VoiceStudio — Electron desktop app
 
-An Electron rewrite of the desktop shell, built page by page. Today it ships
-**Voice cloning** only; the Tauri app in `frontend/` remains the product.
+![VoiceStudio in its default dark theme, using the demo workspace.](../docs/media/electron/overview.png)
 
-Both shells talk to the same local FastAPI backend (`backend/`, port 3900), so
-voices, history and installed engines are shared. Nothing leaves the machine.
+Electron is the only maintained desktop app for voice cloning, stories, dubbing,
+transcription, voice design, and workflows. Tauri is archived at v0.5.3. For
+existing installations, see [migration notes](../docs/electron-migration.md).
 
-The Electron UI follows T3 Code's styling foundation: shadcn Base UI Mira,
-Zinc light surfaces, near-black dark surfaces, blue actions, system fonts,
-compact controls, and translucent popovers/dialogs. Shared palette roles live in
-`src/renderer/src/styles/t3-theme.css`; app geometry and surface utilities live in
-`styles/globals.css`. The palette is adapted from
-[T3 Code](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/index.css)
-under the MIT license (see `T3CODE-LICENSE.txt`).
-Light/dark switching is local; T3's theme editor and theme library are not included.
+The runtime supervisor manages the local FastAPI backend. Network integrations
+and remote-backend connections require configuration; local generation stays on your machine.
+Once setup and the required models are installed, saving cloned voice profiles
+works without internet access. Desktop API requests follow the supervisor's
+backend readiness rather than the browser's internet connectivity; they still
+pause during startup or a backend failure. Remote backend requests also wait
+for network connectivity before resuming queued operations.
+
+## Packaged app: first-run setup
+
+Installing the app installs the desktop interface, not its local AI runtime or
+voice models. On the first-run screen, choose the runtime folder and download
+region, then start setup to download Python and the AI libraries. Models are
+separate downloads when you choose them; allow additional disk space for them.
+
+The free-space line uses the same minimum as the installer preflight: 5 GiB for
+macOS or CPU-only wheels, 9 GiB for the other wheel variants. This is runtime
+free space, not the download size or a total including models.
+
+Already running a compatible VoiceStudio server? Expand **Remote backend** on
+the setup screen, enter its URL and optional API key, then **Test connection**
+and **Save & reload**. This reuses the connection editor in Settings and does not
+install a local runtime. Intel Macs show this editor directly. Selecting an
+existing Python environment is not part of this connection option.
 
 ## Stack
 
@@ -28,21 +44,69 @@ Light/dark switching is local; T3's theme editor and theme library are not inclu
 ## Run it
 
 ```sh
-cd electron
-bun install
-bun run dev        # electron-vite: main + preload + renderer with HMR
+# From the repository root
+bun run dev  # install dependencies, then start main + preload + renderer with HMR
 ```
+
+The root `predev` script prepares JavaScript and supported local Python
+dependencies before the development launcher resolves Electron's binary and
+starts Vite. It skips local API setup when an external backend is configured or
+on an Intel Mac, where local PyTorch wheels are unavailable.
+Electron 42+ downloads it on the first launch, so that launch needs network
+access; subsequent launches reuse the installed binary.
 
 On launch the shell probes `http://127.0.0.1:3900`. If a backend is already
 running (for example `bun run dev:api` from the repo root) it **attaches**;
-otherwise it **spawns** one with `uv run uvicorn …` from the repo checkout and
+otherwise it checks the prepared `.venv` imports, **spawns** its Python interpreter directly, and
 supervises it (restart on crash, exit code 78 = port already in use). The
 child's stdin is the liveness signal — closing it makes the backend exit.
 
-Environment knobs: `OMNIVOICE_PORT` (backend port), `VOICESTUDIO_UI_PORT`
-(renderer dev server, default 3902), `VOICESTUDIO_SKIP_BACKEND=1` (never
+Environment knobs: `OMNIVOICE_PORT` (backend port), `OMNIVOICE_UI_PORT`
+(renderer dev server, default 3902; `VOICESTUDIO_UI_PORT` is still accepted), `VOICESTUDIO_SKIP_BACKEND=1` (never
 spawn, only attach), `OMNIVOICE_BACKEND_CMD` (argv override, JSON array or
-whitespace-separated), `OMNIVOICE_STARTUP_BUDGET_S` (default 300).
+whitespace-separated), `OMNIVOICE_STARTUP_BUDGET_S` (default 300, or 600 on a
+host with four or fewer cores or 8 GB of RAM or less; measured from the spawn so
+a slow launch never spends the backend's window, and extended while the backend
+is still printing, up to three times the budget).
+
+## Running without a GPU
+
+`bun run setup:api` and packaged setup choose CPU-only PyTorch on supported
+Linux/Windows hosts without an NVIDIA driver. Source setup also checks
+`nvidia-smi`. CPU setup avoids downloading CUDA libraries; macOS and Linux ARM
+keep their native wheels. Windows ARM source setup uses x64 Python under
+emulation, matching the packaged runtime.
+
+To choose CPU wheels explicitly on Linux:
+
+```sh
+OMNIVOICE_TORCH_VARIANT=cpu bun run setup:api
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:OMNIVOICE_TORCH_VARIANT = "cpu"
+bun run setup:api
+```
+
+Set the variant to `cuda` for an undetected NVIDIA GPU or a GPU-enabled
+container, or opt into `rocm` on Linux. Source setup also honors
+`OMNIVOICE_DEVICE=cpu` unless an explicit wheel variant overrides it. The
+Settings device selection still controls where inference runs.
+
+For direct uv use on Linux/Windows x64, choose the locked CPU graph with
+`uv sync --no-group cuda --group cpu`, then launch commands with
+`uv run --no-sync`. Plain `uv sync` keeps the CUDA default. Electron and
+`bun run dev:api` reuse the prepared environment without silently restoring
+CUDA wheels on startup or restart.
+
+CPU inference still needs model downloads and enough system RAM. OmniVoice
+uses float32 on CPU by default; the existing `OMNIVOICE_CPU_DTYPE` override
+is unchanged. An unusable NVIDIA driver produces a setup warning so
+CPU-capable engines remain available; GPU-only engines remain unavailable.
+Linux source setup applies the same CTranslate2 executable-stack compatibility
+repair as packaged setup, without changing operating-system security settings.
 
 ## Same-origin API
 
@@ -51,20 +115,25 @@ app-relative `/api/...`:
 
 - dev — the renderer dev server proxies `/api` to the backend;
 - prod — the renderer is served from the privileged `app://voicestudio/`
-  scheme and the main process proxies `/api/*` with `net.fetch`.
+  scheme and the main process proxies `/api/*` with `net.fetch`. Dubbing uploads
+  to a local HTTP backend stream from the main process so large media starts
+  reaching the backend before the entire upload has been read. Remote backends
+  use the normal proxy path.
 
 ## Quality gates
 
 ```sh
 bun run typecheck   # tsgo, both projects
-bun run check       # vp: format + lint + types
+bun run check:electron # types, tests, build, packaging contract
+bun run smoke-test  # packaged Electron launch + first-run/native bridge checks
+bun run smoke-test -- --install  # also install and start an isolated managed backend
 bun run test        # vitest (jsdom)
 bun run build       # electron-vite build → out/
 bun run dist        # + electron-builder → release/
 ```
 
 The app version is **not** stored here: `electron.vite.config.ts` and
-`electron-builder.config.mjs` read it from `frontend/package.json`, the single
+`electron-builder.config.mjs` reads it from the root `package.json`, the single
 source of truth.
 
 ## Layout
@@ -92,9 +161,9 @@ Layout references: T3 Code's `AppSidebarLayout`, `PreviewPanelShell`,
 
 The sidebar extends through the native title-bar row. Pane headers provide window
 drag regions and reserve space for native caption controls; engine status and
-theme switching live at the foot of the sidebar. The Electron shell imports the
-canonical Tauri favicon and signal-field artwork directly, and uses the existing
-Tauri platform icons for its window and installer branding.
+theme switching live at the foot of the sidebar. The Electron shell reuses the
+canonical VoiceStudio artwork and platform icons retained with the archived shell;
+its packaged uv tool is staged under `electron/build/uv`.
 
 Typography uses locally bundled Inter Variable with system UI fallbacks with shared roles: 14px/20px interface text,
 13px/20px labels, 12px/16px metadata, and 16px/28px script text. Controls use
@@ -114,6 +183,13 @@ playback persist locally. Settings remain accessible without a ready backend.
 The sidebar footer places engine status and model above a separate Settings and
 Theme control row, with a labeled Settings link on the left and Theme on the right.
 
+The workspace footer shows Integrations, Become a Sponsor, and a right-aligned X.
+They open the integration directory, partner inquiry form, and dedicated
+VoiceStudio Pro page respectively. The sponsor hover/focus card shows dated
+GitHub reach data. The Pro page compares Free and Pro, opens website pricing,
+and leaves licence activation to the separate Pro distribution. Checkout remains
+gated until the paid tools and terms are ready.
+
 The composer groups language and generation options beside a single primary action.
 Its shortcut appears inline when the composer has space, and controls wrap in narrow panes.
 
@@ -123,7 +199,7 @@ Appearance and General have direct routes and share a breadcrumb header, searcha
 sidebar, max-w-4xl scroll frame, grouped sections, and consistent setting rows.
 Sidebar active/hover surfaces use the shared T3 theme tokens.
 
-The local palette library includes Signal, Canopy, Current, Hearth, and Orchid, with
+The local palette library includes VoiceStudio Original, Canopy, Current, Hearth, and Orchid, with
 upstream light/dark color definitions with VoiceStudio display names from T3 Code (MIT). Each appearance keeps
 its own selected palette. System mode follows live OS appearance changes; the
 sidebar toggle explicitly switches to light or dark. Choices persist under
@@ -206,3 +282,16 @@ open a form in the browser; they do not publish a voice automatically.
 Saved voice editor > Export persona downloads a portable `.ovsvoice` bundle.
 Include voice clip controls whether the original reference accompanies the
 watermarked preview. Gallery > My Imports accepts the exported bundle again.
+
+Workspace navigation groups Clone, Design, Profiles, and Gallery under Voice;
+Stories and Audiobook under Stories; and single/batch dubbing under Dubbing.
+The current workflow opens automatically. Group buttons can expand or collapse
+without navigating; the compact rail opens the same destinations in a flyout.
+Transcribe, Projects, Tools, and Integrations remain directly accessible.
+
+### Desktop Pro licence configuration
+
+The open-source Pro page opens the public pricing site. The open-source app
+contains no licence client and makes no licensing network calls; any licence
+activation belongs to a separate Pro distribution. See
+`docs/specs/desktop-pro-page.md` for the checkout release gates.

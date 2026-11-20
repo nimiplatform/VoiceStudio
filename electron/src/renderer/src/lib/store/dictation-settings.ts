@@ -1,16 +1,14 @@
-import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
+import { workspaceLocalStorage } from '@shared/utils/browserWorkspaceStorage';
 import { useSyncExternalStore } from 'react';
 import { LANGUAGES } from '@/lib/languages';
+import { onStorageKey } from '@/lib/storage-events';
 
 const STORAGE_KEY = 'voicestudio.dictation-settings.v1';
 const listeners = new Set<() => void>();
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    listeners.forEach((listener) => listener());
-  });
-}
+onStorageKey(STORAGE_KEY, () => {
+  listeners.forEach((listener) => listener());
+});
 
 function read(): { aecEnabled: boolean; inputLanguage: string } {
   const defaults = { aecEnabled: false, inputLanguage: 'Auto' };

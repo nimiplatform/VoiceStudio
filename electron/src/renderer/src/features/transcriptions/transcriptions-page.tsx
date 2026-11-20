@@ -1,8 +1,8 @@
 import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { isAndroidWorkspace, isWebWorkspace } from '@/lib/web-connection';
-import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
+import { workspaceLocalStorage } from '@shared/utils/browserWorkspaceStorage';
 import { SecondarySidebar } from '@/components/workspace-sidebar';
-import SearchableSelect from '../../../../../../frontend/src/components/SearchableSelect';
+import SearchableSelect from '@shared/components/SearchableSelect';
 import { LANGUAGES } from '@/lib/languages';
 import { useDictationInputLanguage, setDictationInputLanguage } from '@/lib/store/dictation-settings';
 import { WorkspaceHeader } from '@/components/app-shell/workspace-header';
@@ -13,15 +13,16 @@ import {
   segTimeRange,
   formatTranscriptExport,
   preferredTranscript,
-} from '../../../../../../frontend/src/utils/transcriptionFormat';
+  canExportTranscriptSubtitles,
+  type TranscriptExportFormat,
+} from '@shared/utils/transcriptionFormat';
 import { RecordingInputs } from '@/components/recording-inputs';
-import { AgentFixButton } from '@/components/agent-fix-button';
+import { SetUpLink } from '@/components/engine-notice';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
-  AlertCircleIcon,
   Clock3Icon,
   KeyboardIcon,
   LanguagesIcon,
@@ -42,25 +43,33 @@ import { runRendererTask } from '@/lib/global-error-recovery';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { VirtualList } from '@/components/virtual-list';
 import { WaveformPlayer } from '@/components/waveform-player';
 import { useRecording } from '@/hooks/use-recording';
 import { apiJson, describeError } from '@/lib/api/client';
+import { TranscriptionFailure } from './transcription-failure';
 import { setCloneSetting } from '@/lib/store/clone-settings';
 import { cn } from '@/lib/utils';
 import {
   addTranscription,
   loadTranscriptions,
   subscribeTranscriptions,
+  removeTranscription,
   TRANSCRIPTIONS_KEY,
   TRANSCRIPTION_EVENT,
   type TranscriptEntry,
-} from '../../../../../../frontend/src/utils/transcriptionsStore';
-import { beginAppActivity } from '@/lib/app-activity';
+} from '@shared/utils/transcriptionsStore';
 import { formatRelative } from '@/features/clone/format';
 import { useNativeShortcut } from '@/hooks/use-native-dictation';
-import { recordActionBreadcrumb } from '@/lib/report-breadcrumb';
+import {
+  cancelTranscription,
+  clearTranscriptionFailure,
+  setTranscriptionsViewing,
+  startTranscription,
+  useTranscriptionJob,
+} from './transcription-job';
 import { saveLocalFile } from '@/lib/local-export';
-import { formatShortcut } from '../../../../../../frontend/src/utils/dictationShortcut';
+import { formatShortcut } from '@shared/utils/dictationShortcut';
 
 export function TranscriptionsPage() {
   const { t, i18n } = useTranslation();
@@ -72,13 +81,11 @@ export function TranscriptionsPage() {
   const [entries, setEntries] = useState(loadTranscriptions);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
-  const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const inputLanguage = useDictationInputLanguage();
-  const [failed, setFailed] = useState<string | null>(null);
+  const job = useTranscriptionJob();
+  const { running: busy, error: failed, file, savedId } = job;
   const [confirmClear, setConfirmClear] = useState(false);
-  const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const shortcut = useNativeShortcut();
   const dictationReadiness = useQuery({
@@ -88,71 +95,24 @@ export function TranscriptionsPage() {
   });
   const fileReadiness = dictationReadiness;
   const transcribe = async (audio: File) => {
-    if (request.current) return;
-    const reportMode = 'accurate';
-    recordActionBreadcrumb(`transcribe:${reportMode}:start`);
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setFailed(null);
-    setFile(audio);
-    const finishActivity = beginAppActivity('transcription');
-    try {
-      const ready = await apiJson<{ ready: boolean }>(
-        '/dictation/readiness',
-        { signal: controller.signal },
-      );
-      if (!ready.ready) {
-        recordActionBreadcrumb(`transcribe:${reportMode}:error`);
-        void fileReadiness.refetch();
-        return;
-      }
-      const body = new FormData();
-      body.set('audio', audio);
-      body.set('mode', 'file');
-      body.set('language', inputLanguage);
-      const refinement = await apiJson<{ auto: boolean }>('/api/settings/dictation-refinement', {
-        signal: controller.signal,
-      }).catch(() => ({ auto: false }));
-      if (controller.signal.aborted) return;
-      body.set('refine', String(refinement.auto));
-      const result = await apiJson<Partial<TranscriptEntry>>('/transcribe', {
-        method: 'POST',
-        body,
-        signal: controller.signal,
-      });
-      if (!controller.signal.aborted) {
-        if (!result.text?.trim()) {
-          setFailed(t('capture.no_speech'));
-          return;
-        }
-        const saved = addTranscription(result);
-        setSelectedId(saved.id);
-        recordActionBreadcrumb(`transcribe:${reportMode}:complete`);
-      }
-    } catch (error) {
-      recordActionBreadcrumb(
-        `transcribe:${reportMode}:${controller.signal.aborted ? 'cancel' : 'error'}`,
-      );
-      if (!controller.signal.aborted) setFailed(describeError(error));
-    } finally {
-      finishActivity();
-      if (request.current === controller) {
-        request.current = null;
-        setBusy(false);
-      }
-    }
+    const outcome = await startTranscription(audio, 'accurate', { language: inputLanguage });
+    if (outcome === 'not-ready') void fileReadiness.refetch();
   };
   const recording = useRecording((audio) => void transcribe(audio));
   const capturing =
     liveBusy || recording.isStarting || recording.isRecording || recording.isCleaning;
   useEffect(() => {
+    setTranscriptionsViewing(true);
     const unsubscribe = subscribeTranscriptions(setEntries);
     return () => {
+      setTranscriptionsViewing(false);
       unsubscribe();
-      request.current?.abort();
     };
   }, []);
+  useEffect(() => {
+    // A job that finished while this page was unmounted: show its result.
+    if (savedId !== null) setSelectedId(savedId);
+  }, [savedId]);
   useEffect(() => {
     if (!file) {
       setUrl(null);
@@ -162,6 +122,7 @@ export function TranscriptionsPage() {
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [file]);
+  const historyRef = useRef<HTMLDivElement>(null);
   const visible = useMemo(
     () =>
       entries.filter((entry) =>
@@ -177,8 +138,9 @@ export function TranscriptionsPage() {
   const saveCorrection = () => {
     if (!selected || correction === null || !correction.trim()) return;
     try {
-      const next = loadTranscriptions().map((entry) => entry.id === selected.id
-        ? { ...entry, refined_text: correction.trim() } : entry);
+      const next = loadTranscriptions().map((entry) =>
+        entry.id === selected.id ? { ...entry, refined_text: correction.trim() } : entry,
+      );
       workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent(TRANSCRIPTION_EVENT));
       setEntries(next);
@@ -187,6 +149,10 @@ export function TranscriptionsPage() {
       toast.error(t('modelSettings.failed'));
     }
   };
+  const subtitlesAvailable = useMemo(
+    () => !!selected && canExportTranscriptSubtitles(selected),
+    [selected],
+  );
   useEffect(() => {
     const next = visible[0]?.id ?? null;
     if (!visible.some((entry) => entry.id === selectedId) && selectedId !== next) {
@@ -195,9 +161,7 @@ export function TranscriptionsPage() {
   }, [selectedId, visible]);
   const remove = (id: number) => {
     try {
-      const next = loadTranscriptions().filter((entry) => entry.id !== id);
-      workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
-      setEntries(next);
+      removeTranscription(id);
       if (selectedId === id) setSelectedId(null);
     } catch {
       toast.error(t('modelSettings.failed'));
@@ -215,12 +179,20 @@ export function TranscriptionsPage() {
       toast.error(t('modelSettings.failed'));
     }
   };
-  const exportText = async (list: TranscriptEntry[]) => {
+  const exportText = async (
+    list: TranscriptEntry[],
+    format: TranscriptExportFormat = 'history',
+  ) => {
     try {
-      const text = formatTranscriptExport(list);
+      const text = formatTranscriptExport(list, { format });
       const result = await saveLocalFile(
-        new Blob([text], { type: 'text/plain;charset=utf-8' }),
-        `transcriptions_${new Date().toISOString().slice(0, 10)}.txt`,
+        new Blob([text], {
+          type:
+            format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/plain;charset=utf-8',
+        }),
+        format === 'history'
+          ? `transcriptions_${new Date().toISOString().slice(0, 10)}.txt`
+          : `transcript.${format === 'srt' ? 'srt' : 'txt'}`,
       );
       if (!result.canceled) toast.success(t('transcriptions.exported'));
     } catch (cause) {
@@ -266,42 +238,50 @@ export function TranscriptionsPage() {
             />
           ) : null}
           {entries.length > 0 && (
-            <div className="mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto">
-              {visible.map((entry) => (
-                <button
-                  key={entry.id}
-                  className={cn(
-                    'w-full rounded-xl border border-transparent px-3 py-2.5 text-left text-sm transition-[color,background-color,border-color,box-shadow] hover:border-border/55 hover:bg-accent/60',
-                    selectedId === entry.id &&
-                      'border-primary/20 bg-primary/[0.07] shadow-[inset_2px_0_0_var(--primary)]',
-                  )}
-                  aria-pressed={selectedId === entry.id}
-                  onClick={() => setSelectedId(entry.id)}
-                >
-                  <p className="line-clamp-2 text-[13px] leading-5 font-medium">
-                    {preferredTranscript(entry)}
-                  </p>
-                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                    <span className="inline-flex min-w-0 items-center gap-1">
-                      <Clock3Icon className="size-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">
-                        {formatRelative(entry.timestamp, i18n.language)}
-                      </span>
-                    </span>
-                    {entry.language && entry.language !== 'unknown' ? (
+            <div ref={historyRef} className="mt-3 min-h-0 flex-1 overflow-y-auto">
+              <VirtualList
+                items={visible}
+                scrollRef={historyRef}
+                getKey={(entry) => entry.id}
+                activeKey={selectedId}
+                estimateSize={72}
+                rowClassName="pb-1"
+                renderRow={(entry) => (
+                  <button
+                    key={entry.id}
+                    className={cn(
+                      'w-full rounded-xl border border-transparent px-3 py-2.5 text-left text-sm transition-[color,background-color,border-color,box-shadow] hover:border-border/55 hover:bg-accent/60',
+                      selectedId === entry.id &&
+                        'border-primary/20 bg-primary/[0.07] shadow-[inset_2px_0_0_var(--primary)]',
+                    )}
+                    aria-pressed={selectedId === entry.id}
+                    onClick={() => setSelectedId(entry.id)}
+                  >
+                    <p className="line-clamp-2 text-[13px] leading-5 font-medium" dir="auto">
+                      {preferredTranscript(entry)}
+                    </p>
+                    <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                       <span className="inline-flex min-w-0 items-center gap-1">
-                        <LanguagesIcon className="size-3 shrink-0" aria-hidden="true" />
-                        <span className="truncate">{entry.language}</span>
+                        <Clock3Icon className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          {formatRelative(entry.timestamp, i18n.language)}
+                        </span>
                       </span>
-                    ) : null}
-                    {Number(entry.duration_s) > 0 ? (
-                      <span className="shrink-0 tabular-nums">
-                        {Number(entry.duration_s).toFixed(1)}s
-                      </span>
-                    ) : null}
-                  </div>
-                </button>
-              ))}
+                      {entry.language && entry.language !== 'unknown' ? (
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          <LanguagesIcon className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{entry.language}</span>
+                        </span>
+                      ) : null}
+                      {Number(entry.duration_s) > 0 ? (
+                        <span className="shrink-0 tabular-nums">
+                          {Number(entry.duration_s).toFixed(1)}s
+                        </span>
+                      ) : null}
+                    </div>
+                  </button>
+                )}
+              />
             </div>
           )}
           {entries.length > 0 && (
@@ -343,19 +323,35 @@ export function TranscriptionsPage() {
         <section className="flex min-w-0 flex-1 flex-col">
           <div className="border-b border-border/50 px-6 py-4">
             <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/20 p-2">
-              <Link to="/settings/models" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+              <Link
+                to="/settings/models"
+                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+              >
                 {t('nimi.configuration')}
               </Link>
-              <Link to="/settings/general" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+              <Link
+                to="/settings/general"
+                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+              >
                 {t('settings.llmskills_dictation_refinement_name')}
               </Link>
               <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                 <span className="whitespace-nowrap">{t('transcriptions.input_language')}</span>
-                <SearchableSelect value={inputLanguage} onChange={setDictationInputLanguage}
-                  options={LANGUAGES.map(language => ({ value: language, label: language === 'Auto' ? t('clone.auto') : language }))}
-                  disabled={busy || capturing} ariaLabel={t('transcriptions.input_language')} menuPortal />
+                <SearchableSelect
+                  value={inputLanguage}
+                  onChange={setDictationInputLanguage}
+                  options={LANGUAGES.map((language) => ({
+                    value: language,
+                    label: language === 'Auto' ? t('clone.auto') : language,
+                  }))}
+                  disabled={busy || capturing}
+                  ariaLabel={t('transcriptions.input_language')}
+                  menuPortal
+                />
               </div>
-              <WorkspaceFileInput workspaceKey="transcriptions/audio" disabled={busy || capturing || !fileReadiness.data?.ready}
+              <WorkspaceFileInput
+                workspaceKey="transcriptions/audio"
+                disabled={busy || capturing || !fileReadiness.data?.ready}
                 ref={input}
                 type="file"
                 accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm"
@@ -445,7 +441,7 @@ export function TranscriptionsPage() {
                       <Button
                         variant="ghost"
                         onClick={() => {
-                          request.current?.abort();
+                          cancelTranscription();
                         }}
                       >
                         {t('common.cancel')}
@@ -500,18 +496,7 @@ export function TranscriptionsPage() {
                                 : 'common.loading',
                           )}
                 </span>
-                {liveState.issue === 'model' && (
-                  <>
-                    <AgentFixButton request="Restore Nimi speech recognition readiness for this App. Check App Access and the committed AI configuration; preserve user data and the selected Local or Cloud route." />
-                    <Link
-                      to="/settings/models/$family"
-                      params={{ family: 'dictation' }}
-                      className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-                    >
-                      {t('nav.settings')}
-                    </Link>
-                  </>
-                )}
+                {liveState.issue === 'model' && <SetUpLink family="dictation" />}
                 {liveState.stage === 'error' && liveState.text && (
                   <Button
                     variant="ghost"
@@ -550,40 +535,12 @@ export function TranscriptionsPage() {
             </div>
           )}
           {failed && (
-            <div className="mx-6 mt-4 rounded-xl border border-border/60 bg-muted/20 px-4 py-3 text-sm">
-              <div className="flex items-center gap-3">
-                <AlertCircleIcon className="size-4 shrink-0 text-destructive" />
-                <span role="alert" className="min-w-0 flex-1 font-medium">
-                  {t('transcriptions.failed')}
-                </span>
-                <Button
-                  variant="ghost"
-                  disabled={!file || busy}
-                  onClick={() => file && void transcribe(file)}
-                >
-                  {t('backend.retry')}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('common.dismiss')}
-                  onClick={() => setFailed(null)}
-                >
-                  <XIcon />
-                </Button>
-              </div>
-              <details className="mt-1 pl-7 text-xs text-muted-foreground">
-                <summary className="cursor-pointer rounded py-1 focus-visible:outline-ring">
-                  {t('profileIdentity.details')}
-                </summary>
-                <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/40 p-3 font-mono text-xs">
-                  {failed}
-                </pre>
-                <Link to="/settings/logs" className="mt-2 inline-block underline">
-                  {t('settings.logs')}
-                </Link>
-              </details>
-            </div>
+            <TranscriptionFailure
+              failure={failed}
+              retryDisabled={!file || busy}
+              onRetry={() => file && void transcribe(file)}
+              onDismiss={clearTranscriptionFailure}
+            />
           )}
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             {selected ? (
@@ -602,7 +559,7 @@ export function TranscriptionsPage() {
                     ) : null}
                     {selected.input_language && <span className="text-xs text-muted-foreground">{t('transcriptions.input_language')}: {selected.input_language}</span>}
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex flex-wrap gap-1">
                     <Button
                       variant="ghost"
                       size="sm"
@@ -622,6 +579,27 @@ export function TranscriptionsPage() {
                     </Button>
                     <Button
                       variant="ghost"
+                      size="sm"
+                      onClick={() => void exportText([selected], 'text')}
+                    >
+                      <FileTextIcon />
+                      {t('transcriptions.export_plain')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!subtitlesAvailable}
+                      aria-describedby={
+                        !subtitlesAvailable ? 'transcript-subtitle-hint' : undefined
+                      }
+                      title={t('transcriptions.original_transcript')}
+                      onClick={() => void exportText([selected], 'srt')}
+                    >
+                      <DownloadIcon />
+                      {t('transcriptions.export_srt')}
+                    </Button>
+                    <Button
+                      variant="ghost"
                       size="icon-sm"
                       aria-label={t('transcriptions.delete')}
                       onClick={() => remove(selected.id)}
@@ -630,19 +608,38 @@ export function TranscriptionsPage() {
                     </Button>
                   </div>
                 </div>
+                {!subtitlesAvailable && (
+                  <p id="transcript-subtitle-hint" className="text-xs text-muted-foreground">
+                    {t('transcriptions.timestamps_unavailable')}
+                  </p>
+                )}
                 {correction === null ? (
                   <div className="space-y-2">
-                    <p className="whitespace-pre-wrap text-base leading-7">{preferredTranscript(selected)}</p>
-                    <Button size="sm" variant="ghost" onClick={() => setCorrection(preferredTranscript(selected))}>
+                    <p className="whitespace-pre-wrap text-base leading-7" dir="auto">
+                      {preferredTranscript(selected)}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setCorrection(preferredTranscript(selected))}
+                    >
                       {t('clone.edit')}
                     </Button>
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <Textarea value={correction} onChange={(event) => setCorrection(event.target.value)}
-                      aria-label={t('transcriptions.original_transcript')} className="min-h-32" />
-                    <Button size="sm" disabled={!correction.trim()} onClick={saveCorrection}>{t('common.save')}</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setCorrection(null)}>{t('common.cancel')}</Button>
+                    <Textarea
+                      value={correction}
+                      onChange={(event) => setCorrection(event.target.value)}
+                      aria-label={t('transcriptions.original_transcript')}
+                      className="min-h-32"
+                    />
+                    <Button size="sm" disabled={!correction.trim()} onClick={saveCorrection}>
+                      {t('common.save')}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setCorrection(null)}>
+                      {t('common.cancel')}
+                    </Button>
                   </div>
                 )}
                 {selected.refined_text && selected.refined_text.trim() !== selected.text.trim() ? (
@@ -679,6 +676,11 @@ export function TranscriptionsPage() {
                           <span className="mr-3 font-mono text-xs text-muted-foreground">
                             {segTimeRange(segment)}
                           </span>
+                          {segment.speaker ? (
+                            <span className="mr-2 font-medium text-foreground">
+                              {segment.speaker}
+                            </span>
+                          ) : null}
                           {segment.text}
                         </p>
                       ))}

@@ -15,6 +15,7 @@ while a cold load runs so the parent's watchdog stays armed.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -75,8 +76,11 @@ def _recv(stream):
 
 def _measure_vram_mb() -> float:
     try:
-        import torch  # noqa: PLC0415
-
+        # A ping must stay cheap: importing torch here can take a long time on a cold
+        # start (#2837). Until the model has loaded, nothing is allocated.
+        torch = sys.modules.get("torch")
+        if torch is None:
+            return 0.0
         if torch.cuda.is_available():
             return float(torch.cuda.memory_allocated()) / (1024 * 1024)
     except Exception:  # noqa: BLE001 — a probe, never fatal
@@ -105,33 +109,112 @@ def _with_retries(load):
     raise AssertionError("unreachable")
 
 
+@contextlib.contextmanager
+def _heartbeating(stdout, stage: str):
+    """Emit ``progress`` frames while a long native call runs.
+
+    The parent's recv watchdog is re-armed by every frame, so a healthy sidecar
+    that is simply slow - a multi-GB cold download, or a CPU / small-GPU host
+    synthesising a long passage - is never killed for being quiet, while a
+    sidecar that truly died (no frames at all) is still caught quickly. The
+    request's own generate budget bounds the total either way.
+    """
+    stop = threading.Event()
+
+    def _beat() -> None:
+        pct = 1
+        while not stop.wait(_HEARTBEAT_S):
+            pct = min(pct + 1, 99)
+            _send(stdout, {"op": "progress", "stage": stage, "percent": pct})
+
+    thread = threading.Thread(target=_beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=_HEARTBEAT_S + 1)
+
+
 def _load_model(stdout):
     global _MODEL
     if _MODEL is not None:
         return _MODEL
     _send(stdout, {"op": "progress", "stage": "loading_model", "percent": 0})
-    stop = threading.Event()
-
-    def _heartbeat() -> None:
-        pct = 1
-        while not stop.wait(_HEARTBEAT_S):
-            pct = min(pct + 1, 99)
-            _send(stdout, {"op": "progress", "stage": "loading_model", "percent": pct})
-
-    hb = threading.Thread(target=_heartbeat, daemon=True)
-    hb.start()
-    try:
+    with _heartbeating(stdout, "loading_model"):
         from voxcpm import VoxCPM  # type: ignore[import-not-found]  # noqa: PLC0415
 
         checkpoint = os.environ.get("OMNIVOICE_VOXCPM_MODEL", "openbmb/VoxCPM2")
+        device = _load_device()
+        extra = {"device": device} if device else {}
         _MODEL = _with_retries(
-            lambda: VoxCPM.from_pretrained(checkpoint, load_denoiser=False)
+            lambda: VoxCPM.from_pretrained(
+                checkpoint, load_denoiser=False, optimize=False, **extra
+            )
         )
-    finally:
-        stop.set()
-        hb.join(timeout=_HEARTBEAT_S + 1)
     _send(stdout, {"op": "progress", "stage": "loading_model", "percent": 100})
     return _MODEL
+
+
+_CUDA_ARCH_TAG = re.compile(r"^(sm|compute)_(\d+)([a-z]?)$")
+
+
+def _cuda_build_covers(arch_list, major: int, minor: int) -> bool:
+    """Can a torch build compiled for ``arch_list`` run on CC ``major.minor``?
+
+    A copy of ``core.device_caps.cuda_build_covers`` (this process imports
+    nothing from the app; a test keeps the two in step). SASS runs upward
+    within its major version, PTX JIT-compiles forward, and an ``a``/``f``
+    suffix only matches its exact capability (#1285).
+    """
+    device_cc = major * 10 + minor
+    for entry in arch_list or ():
+        m = _CUDA_ARCH_TAG.match(str(entry).strip())
+        if not m:
+            continue
+        kind, cc, suffix = m.group(1), int(m.group(2)), m.group(3)
+        e_major, e_minor = divmod(cc, 10)
+        if suffix:
+            if cc == device_cc:
+                return True
+        elif kind == "sm":
+            if e_major == major and e_minor <= minor:
+                return True
+        elif cc <= device_cc:
+            return True
+    return False
+
+
+def _load_device():
+    """``None`` (VoxCPM picks) unless that pick would be a CUDA GPU this
+    venv's torch has no kernels for: then ``"cpu"``.
+
+    The engine venv carries its own torch, newer than the app's, and current
+    CUDA wheels dropped Pascal (GTX 10xx, sm_61). VoxCPM still chose ``cuda``
+    there and every render failed with "no kernel image is available". CPU is
+    slow but works. ``OMNIVOICE_VOXCPM_DEVICE`` overrides either way.
+    """
+    forced = os.environ.get("OMNIVOICE_VOXCPM_DEVICE", "").strip()
+    if forced:
+        return forced
+    try:
+        import torch  # noqa: PLC0415
+
+        if not torch.cuda.is_available():
+            return None
+        archs = [str(a) for a in (torch.cuda.get_arch_list() or [])]
+        major, minor = torch.cuda.get_device_capability(0)
+    except Exception:  # noqa: BLE001 -- the probe must never block loading
+        return None
+    if not archs or _cuda_build_covers(archs, major, minor):
+        return None
+    print(
+        f"voxcpm2: this torch build ({', '.join(archs)}) has no kernels for "
+        f"the GPU (sm_{major}{minor}); running on CPU. Set "
+        "OMNIVOICE_VOXCPM_DEVICE to override.",
+        file=sys.stderr,
+    )
+    return "cpu"
 
 
 def _sample_rate(model) -> int:
@@ -156,7 +239,7 @@ def _at_engine_rate(wav, sample_rate: int):
     return torchaudio.functional.resample(tensor, sample_rate, VOXCPM2_SAMPLE_RATE)
 
 
-def _to_pcm_b64(wav) -> tuple[str, int]:
+def _to_pcm_b64(wav, audio_format="s16le") -> tuple[str, int]:
     """A float waveform in [-1, 1] (numpy or torch) as base64 int16 PCM."""
     import numpy as np  # noqa: PLC0415
 
@@ -166,8 +249,69 @@ def _to_pcm_b64(wav) -> tuple[str, int]:
     if arr.ndim > 1:
         raise ValueError(f"expected mono audio (1-D after squeeze), got shape {arr.shape}")
     arr = np.clip(arr, -1.0, 1.0)
-    pcm = (arr * 32767.0).astype(np.int16).tobytes()
+    if audio_format not in ("s16le", "f32le"):
+        raise ValueError("Unsupported audio transport format")
+    pcm = (arr.astype("<f4").tobytes() if audio_format == "f32le"
+           else (arr * 32767.0).astype("<i2").tobytes())
     return base64.b64encode(pcm).decode("ascii"), int(arr.shape[-1])
+
+
+def generation_kwargs(text: str, **options) -> dict:
+    """Map app controls to VoxCPM 2.0.3's three native generation modes.
+
+    Shared by the in-process adapter; keep this mapping stdlib-only so the
+    standalone sidecar does not depend on the application's environment.
+    """
+    ref_audio = options.get("ref_audio") or None
+    controls = []
+    if not ref_audio and options.get("description"):
+        controls.append(options["description"])
+    if options.get("instruct"):
+        controls.append(options["instruct"])
+    # Native inline instructions also select controllable cloning. A saved
+    # profile's transcript must not silently switch them into continuation.
+    inline = re.match(r"^\s*\(([^()]*)\)\s*(.*)$", text, re.DOTALL)
+    if inline:
+        controls.append(inline.group(1))
+        text = inline.group(2)
+    # Match the upstream demo: parentheses inside a control must not break
+    # the single '(control)text' prefix.
+    control = ", ".join(part.strip() for part in controls if part.strip())
+    control = " ".join(control.replace("(", " ").replace(")", " ").split())
+    ref_text = (options.get("ref_text") or "").strip()
+    continuation = bool(ref_audio and ref_text and not control)
+    # Bound work per request. VoxCPM's default token cap (4096) can keep one
+    # desktop request running for many minutes on a short line, so scale the
+    # cap with utterance size. 6 tokens per character is deliberately generous
+    # (CJK is the densest case), so a legitimate render is never truncated.
+    max_len = min(4096, max(256, len(text) * 6))
+    # Steps come from the UI's sampling slider (1-64 for VoxCPM2); keep the
+    # upstream default of 10 when a caller sends none. The requested value is
+    # honoured: silently running fewer steps than the quality preset the user
+    # picked would change the output without telling them.
+    try:
+        inference_timesteps = int(options.get("num_step", 10))
+    except (TypeError, ValueError):
+        inference_timesteps = 10
+    inference_timesteps = min(64, max(1, inference_timesteps))
+    return {
+        "text": f"({control}){text}" if control else text,
+        "cfg_value": options.get("guidance_scale", 2.0),
+        # Without an explicit cap VoxCPM uses its own 4096 default and a short
+        # request can run for minutes.
+        "max_len": max_len,
+        "inference_timesteps": inference_timesteps,
+        # Upstream retries a "bad case" up to three whole generations, which
+        # could keep one desktop request running for many minutes.
+        "retry_badcase": False,
+        # One attempt, no bad-case retries. VoxCPM runs `while attempts <
+        # max_times`, so 0 skipped generation entirely and crashed with
+        # UnboundLocalError: 'latent_pred' on every request.
+        "retry_badcase_max_times": 1,
+        "reference_wav_path": ref_audio,
+        "prompt_wav_path": ref_audio if continuation else None,
+        "prompt_text": ref_text if continuation else None,
+    }
 
 
 def _handle_synthesize(msg: dict, stdout) -> None:
@@ -181,32 +325,19 @@ def _handle_synthesize(msg: dict, stdout) -> None:
             "ref_audio must be a local file path; URLs are not accepted (local-first)."
         )
     model = _load_model(stdout)
-    description = msg.get("description")
-    cfg_value = msg.get("guidance_scale", 2.0)
-    timesteps = msg.get("num_step", 10)
-    if description and not ref_audio:
-        # Voice design: a voice from a text description, no reference clip.
-        wav = model.generate(
-            text=text,
-            voice_description=description,
-            cfg_value=cfg_value,
-            inference_timesteps=timesteps,
-        )
-    else:
-        instruct = msg.get("instruct")
-        ref_text = msg.get("ref_text")
-        wav = model.generate(
-            text=f"({instruct}){text}" if instruct else text,
-            cfg_value=cfg_value,
-            inference_timesteps=timesteps,
-            reference_wav_path=ref_audio,
-            prompt_wav_path=ref_audio if ref_text else None,
-            prompt_text=ref_text,
-        )
-    pcm_b64, n_samples = _to_pcm_b64(_at_engine_rate(wav, _sample_rate(model)))
+    if msg.get("seed") is not None:
+        import torch  # noqa: PLC0415
+
+        torch.manual_seed(int(msg["seed"]))
+    options = {key: value for key, value in msg.items() if key != "text"}
+    with _heartbeating(stdout, "generating"):
+        wav = model.generate(**generation_kwargs(text, **options))
+    audio_format = msg.get("audio_format", "s16le")
+    pcm_b64, n_samples = _to_pcm_b64(_at_engine_rate(wav, _sample_rate(model)), audio_format)
     _send(stdout, {
         "op": "audio",
         "audio_pcm_b64": pcm_b64,
+        "audio_format": audio_format,
         "sample_rate": VOXCPM2_SAMPLE_RATE,
         "n_samples": n_samples,
     })

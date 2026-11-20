@@ -95,7 +95,7 @@ try {
     format: 'esm',
     packages: 'external',
     external: ['electron'],
-    define: { __NIMI_ELECTRON_PRODUCTION__: 'true', __APP_VERSION__: JSON.stringify(APP_VERSION) },
+    define: { __NIMI_ELECTRON_PRODUCTION__: 'true', __APP_VERSION__: JSON.stringify(APP_VERSION), __BUILD_COMMIT__: JSON.stringify('production'), __DISTRIBUTION_TARGET__: JSON.stringify('oss'), __WEB_DEPLOYMENT__: 'false', __SUPERMETRY_APP_CONFIG__: '{}' },
     logLevel: 'silent',
   });
 

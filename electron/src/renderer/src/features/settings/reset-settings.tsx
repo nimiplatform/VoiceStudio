@@ -1,4 +1,4 @@
-import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
+import { workspaceLocalStorage } from '@shared/utils/browserWorkspaceStorage';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -33,7 +33,7 @@ import { apiFetch, describeError } from '@/lib/api/client';
 import { projectLibrary } from '@/features/longform/project-library';
 import { clearLongformDraftForReset } from '@/features/longform/longform-session';
 import { clearDubDraftForReset } from '@/features/dub/dub-session';
-import { fmtBytes } from '../../../../../../frontend/src/components/settings/models/format';
+import { fmtBytes } from '@shared/components/settings/models/format';
 import { SettingsSection } from './settings-layout';
 import { forgetSetupProgress } from '@/lib/setup-progress';
 
@@ -94,6 +94,8 @@ export const UI_PREFERENCE_KEYS = [
   'voicestudio.locale',
   'voicestudio.clone.settings.v1',
   'voicestudio.take-settings.v1',
+  'voicestudio.render-speed.v1',
+  'voicestudio.quality-offer.v1',
   'voicestudio.review-mode.v1',
   'voicestudio.settings.last-route',
   'voicestudio.transcription.mode',

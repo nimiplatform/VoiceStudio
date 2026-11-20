@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { bindBrowserWorkspaceStorage } from '../../../../frontend/src/utils/browserWorkspaceStorage';
+import { bindBrowserWorkspaceStorage } from '@shared/utils/browserWorkspaceStorage';
 import { bindWebWorkspace } from './lib/web-connection';
 import { installBusinessFetch } from './lib/web-business-transport';
 import '@fontsource-variable/inter';

@@ -1,21 +1,27 @@
-import { startMicCapture } from '../../../../../../frontend/src/utils/aec/micCapture';
-import { subscribeFarEnd } from '../../../../../../frontend/src/utils/aec/farEndBus';
+import { startMicCapture } from '@shared/utils/aec/micCapture';
+import { subscribeFarEnd } from '@shared/utils/aec/farEndBus';
 import {
   AEC_FAR,
   AEC_NEAR,
   floatToInt16,
   tagFrame,
-} from '../../../../../../frontend/src/utils/aec/pcm';
+} from '@shared/utils/aec/pcm';
 import {
   classifySherpaFinal,
+  joinDictationText,
   sherpaSummaryTail,
-} from '../../../../../../frontend/src/utils/captureProtocol';
-import type { TranscriptEntry } from '../../../../../../frontend/src/utils/transcriptionsStore';
+} from '@shared/utils/captureProtocol';
+import type { TranscriptEntry } from '@shared/utils/transcriptionsStore';
 import { apiJson } from '@/lib/api/client';
-import { backendWebSocketUrl, createBackendSocket, type BusinessSocket } from '@/lib/api/websocket';
+import { announceModelLicenceRequired } from '@/features/settings/model-license-contract';
+import {
+  backendWebSocketUrl,
+  createBackendSocket,
+  type BusinessSocket,
+} from '@/lib/api/websocket';
 import { beginAppActivity } from '@/lib/app-activity';
 import { getAecEnabled, getDictationInputLanguage } from '@/lib/store/dictation-settings';
-import { scrubText } from '../../../../../../frontend/src/utils/scrub';
+import { scrubText } from '@shared/utils/scrub';
 import { tr } from '@/lib/i18n-text';
 
 export interface DictationState {
@@ -109,6 +115,9 @@ export class LiveDictation {
       this.stream = stream;
       issue = 'connection';
       const url = new URL(await backendWebSocketUrl('/ws/transcribe'));
+      // A cancelled or superseded start must not open a socket: it would
+      // replace the current session's socket and steal its EOF.
+      if (!current()) return;
       url.searchParams.set('pcm', '1');
       url.searchParams.set('sr', '16000');
       url.searchParams.set('language', inputLanguage === 'Auto' ? '' : inputLanguage);
@@ -228,13 +237,14 @@ export class LiveDictation {
       });
       return;
     }
+    if (message.type === 'error') announceModelLicenceRequired(message);
     if (message.type === 'error' || (message.model_silent && !message.text?.trim())) {
       this.fail('transcription', message.message || (message.model_silent ? tr('capture.no_speech') : undefined));
       return;
     }
     if (message.type === 'partial') {
       this.publish({
-        text: [...this.committed, message.text || ''].filter(Boolean).join(' '),
+        text: joinDictationText([...this.committed, message.text || '']),
       });
       return;
     }
@@ -243,9 +253,12 @@ export class LiveDictation {
     const kind = message.final_kind === undefined ? 'summary' : classifySherpaFinal(message);
     const text = message.refined_text || message.text || '';
     if (kind === 'utterance') {
-      this.committed.push(text);
-      this.rawCommitted.push(message.text || '');
-      this.publish({ text: this.committed.join(' ') });
+      // Silence arrives as empty finals; committing them would add a separator per pause (#3154).
+      const clean = text.trim();
+      if (!clean) return;
+      this.committed.push(clean);
+      this.rawCommitted.push((message.text || '').trim());
+      this.publish({ text: joinDictationText(this.committed) });
       try {
         this.onResult(message);
       } catch (error) {
@@ -255,7 +268,11 @@ export class LiveDictation {
     }
     if (kind === 'ignore') return;
     const tail = sherpaSummaryTail(message.text || '', this.rawCommitted);
-    this.publish({ text: this.committed.length ? [...this.committed, tail].filter(Boolean).join(' ') : text });
+    this.publish({
+      text: this.committed.length
+        ? joinDictationText([...this.committed, tail].filter(Boolean))
+        : text,
+    });
     try {
       if (tail)
         this.onResult(

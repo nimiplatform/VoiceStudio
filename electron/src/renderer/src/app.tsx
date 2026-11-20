@@ -10,6 +10,7 @@ import { queryClient } from '@/lib/query';
 import { router } from './router';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { AnalyticsConsentBanner, AnalyticsRuntime } from '@/components/analytics-consent';
+import { DiagnosticRuntime } from '@/components/diagnostic-consent';
 import { getBridge } from '@/components/bridge';
 import { FirstSoundHandoff } from '@/components/first-sound-handoff';
 import { stepAppearanceScale } from '@/hooks/use-appearance';
@@ -83,6 +84,7 @@ export function App() {
         <NativeDictationSync />
         <RealtimeEventSync />
         <AnalyticsRuntime />
+        <DiagnosticRuntime />
         <AnalyticsConsentBanner />
         <GenerationProvider>
           <FirstSoundHandoff />

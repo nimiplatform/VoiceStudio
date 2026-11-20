@@ -11,10 +11,16 @@ The Model Catalogue tracks model weights separately from engine runtime
 availability. A downloaded
 `FunAudioLLM/Fun-CosyVoice3-0.5B-2512` cache means the model files reached the
 machine. It does not prove that the VoiceStudio backend can import and run
-CosyVoice.
+CosyVoice. The catalogue download and managed engine install select the same
+reviewed CosyVoice 3 revision and runtime files (about 5.4 GB), including the
+BlankEN model and tokenizer. Preflight totals and the transfer omit the unused
+RL checkpoint, alternate flow ONNX export and batch speech tokenizer that share
+the upstream repository; previously the catalogue fetched about 9.8 GB. Existing
+cached files and user-managed model directories are not removed or rewritten.
+This download reduction does not diagnose or fix speech-quality problems.
 
-The current readiness check requires the same Python interpreter that runs the
-VoiceStudio backend to import:
+For an existing source installation, the same Python interpreter that runs
+the VoiceStudio backend must import:
 
 ```python
 from cosyvoice.cli.cosyvoice import AutoModel
@@ -36,13 +42,19 @@ gives CosyVoice its own folder under the data directory and its own Python
 It differs from upstream's own setup:
 
 - **PyTorch 2.7.0.** The CUDA 12.8 build on an NVIDIA GPU, the CPU build on
-  other Windows and Linux machines, the regular build on Apple Silicon.
+  Linux ROCm build on a ROCm host, the CPU build on other Windows and Linux
+  machines, and the regular build on Apple Silicon.
   Upstream's 2.3.1 exists only for CUDA 12.1 and cannot run on RTX 50-series
-  GPUs.
+  GPUs. On Linux ARM64 (for example DGX Spark) only torch takes that build
+  and torchaudio installs the plain 2.7.0 wheel, because PyTorch publishes
+  its ARM64 torchaudio 2.7.0 without a `+cu128` or `+cpu` label.
 - **Leaner dependencies.** No TensorRT, DeepSpeed or GPU onnxruntime, and no
   third-party package index. Upstream uses them for extra speed on Linux;
-  synthesis works without them. Nothing needs a compiler, and SoX is not
-  needed.
+  synthesis works without them. PyWORLD requires a C++ compiler: Xcode Command
+  Line Tools on macOS, Visual Studio Build Tools with C++ on Windows, or the
+  distribution’s C++ build tools on Linux. Without one, the install stops
+  with "no C++ compiler found" and names the tools for your system; install
+  them and click **Install** again to resume. SoX is not needed.
 - **Patched dependencies.** Where upstream pins a release with a published
   security advisory (diffusers, hydra-core, lightning, modelscope, onnx,
   protobuf, transformers), the install uses the fixed release. That set was
@@ -78,8 +90,8 @@ checkout's environment or project `.env` file.
 
 For upstream setup details, read the
 [official CosyVoice installation guide](https://github.com/QwenAudio/CosyVoice#install).
-Those steps create a standalone CosyVoice environment. They do not turn the
-current packaged VoiceStudio app into a CosyVoice installer.
+Those steps create a standalone CosyVoice environment. Prefer the managed
+one-click installer above for the Electron app.
 
 ## Diagnose an unavailable engine
 
@@ -98,3 +110,33 @@ cache or reinstall dependencies until the log identifies which state failed.
 
 The public report that exposed the misleading installed state is
 [Discussion 1631](https://github.com/debpalash/VoiceStudio/discussions/1631).
+
+
+On hosts without CUDA, the managed sidecar normalizes the LLM, flow and vocoder
+weights to float32 to match upstream CPU inputs. CUDA keeps its selected
+precision. This prevents the CPU Float/BFloat16 matrix mismatch; it does not
+establish that every reported installation or speech-quality problem is fixed.
+
+### Repairing missing runtime imports
+
+The managed recipe includes gdown, wget and pyarrow, and builds pinned PyWORLD
+source that no longer needs `pkg_resources`. Its final check imports the dataset
+processor and Matcha utilities as well as AutoModel. Older completion markers
+are treated as needing repair; retry Install to reuse the existing model weights.
+User-managed environments are not rewritten. Do not downgrade setuptools merely
+to restore `pkg_resources`.
+
+### Speech context with newer Transformers
+
+The managed sidecar loads Qwen in float32 before applying the trained checkpoint,
+then preserves upstream's explicit precision choices. It also includes cached
+prompt tokens in incremental attention masks: a one-token mask in newer
+Transformers otherwise hides the text and voice context and produces unrelated
+or garbled speech. Existing Transformers 4 environments and legacy cache tuples
+remain supported; full masks are left intact.
+
+A real CosyVoice 3 CPU check with Transformers 5.10.1 now reproduces the complete
+89-word English input, verified with an independent local speech recognizer.
+A tiny randomly initialized Qwen regression checks cached versus full-context
+decoding without downloading any model in CI. This does not certify every
+language, voice reference, or GPU configuration.

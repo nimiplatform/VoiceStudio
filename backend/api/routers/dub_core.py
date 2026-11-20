@@ -1,4 +1,7 @@
 import os
+import re
+import errno
+import functools
 import uuid
 import asyncio
 import logging
@@ -8,28 +11,42 @@ import tempfile
 from urllib.parse import urlsplit
 import soundfile as sf
 from typing import Optional
-from fastapi import Request
+from fastapi import Request, Depends
 from fastapi import APIRouter, File, Form, UploadFile, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 
+from api.dependencies import require_admin
 from core.db import db_conn
 from core.config import PREVIEW_DIR
 from core.tasks import task_manager
 from core.logging_utils import log_safe
+from core.media_types import AUDIO_EXTS, MEDIA_EXTS, media_extension, media_upload_suffix, unsupported_media_detail
+from core.url_safety import UnsafeURLError, check_public_url, is_manifest_head, is_manifest_file
+from core.failure import InvalidMediaFileError
 from core import event_bus
-from schemas.requests import DubIngestUrlRequest, ParseSubtitleTextRequest
-from services.ffmpeg_utils import find_ffmpeg
+from schemas.requests import CleanupSegmentsRequest, DubIngestUrlRequest, ParseSubtitleTextRequest, TranscriptSyncRequest
+from services.srt_parser import CUE_SOURCE_FIELDS, CUE_SOURCE_ID, vouch_cue_source
+from services.dub_language import (
+    DUB_SOURCE_LANG_CODES as _DUB_SOURCE_LANG_CODES,
+    asr_source_language,
+    detected_source_language as _detected_source_lang,
+)
+from services.asr_timing import remaining_s
+from services.ffmpeg_utils import find_ffmpeg, local_inputs_only
 from services.segmentation import (
     segment_transcript,
     assign_speakers_from_diarization,
     assign_speakers_from_turns,
     assign_speakers_heuristic,
-    resplit_segments_by_diarization,
+    label_segments_by_diarization,
     resplit_segments_by_turns,
     _words_from_whisper,
     clean_up_segments,
 )
+from services.onset_align import snap_segment_starts, trim_segment_ends
 from services import dub_pipeline
+from core.browser_guard import reject_cross_site_get
+from core.scrub import scrub_text
 
 router = APIRouter()
 logger = logging.getLogger("omnivoice.api")
@@ -42,16 +59,20 @@ def _cookie_transport_allowed(
 ) -> bool:
     """Credentials may cross HTTP only from a local UI to a loopback peer."""
     from api.dependencies import is_local_host
+    from core.auth import is_loopback
+    from core.csrf import DEFAULT_DESKTOP_ORIGINS
 
     if scheme == "https":
         return True
+    # Main asserts this exact origin after stripping renderer-supplied headers.
+    # Desktop identity never permits sending credentials to a remote HTTP peer.
+    if origin in DEFAULT_DESKTOP_ORIGINS:
+        return is_loopback(client_host)
     try:
         origin_host = urlsplit(origin or "").hostname or ""
     except ValueError:
         return False
-    return is_local_host(client_host or "") and (
-        is_local_host(origin_host) or origin_host == "tauri.localhost"
-    )
+    return is_local_host(client_host or "") and is_local_host(origin_host)
 
 
 def _stage_cookie_export(contents: str | None) -> str | None:
@@ -117,6 +138,19 @@ _unregister_proc   = dub_pipeline.unregister_proc
 _kill_job_procs    = dub_pipeline.kill_job_procs
 _get_job           = dub_pipeline.get_job
 _save_job          = dub_pipeline.save_job
+replace_source_segments = dub_pipeline.replace_source_segments
+segments_revision = dub_pipeline.segments_revision
+
+# Language codes name per-track files (``dubbed_{lang}.wav``,
+# ``seg_{lang}_{id}.wav``) and export filenames, so every route that accepts
+# one must pass it through this check before it reaches a path.
+_SAFE_LANG = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def _safe_lang_or_400(lang: str | None) -> str | None:
+    if lang is not None and not _SAFE_LANG.fullmatch(lang):
+        raise HTTPException(status_code=400, detail="Invalid language code")
+    return lang
 
 # Pasted subtitle text is a transcript, not a media file: a feature-length
 # film's .srt is ~150 KB. 2 MB of characters is ~13x the worst realistic case
@@ -124,6 +158,8 @@ _save_job          = dub_pipeline.save_job
 # paste (or a mis-aimed binary) burn CPU in the parser.
 _MAX_SUBTITLE_PASTE_CHARS = 2_000_000
 
+# The imported cue syntax belongs to the new cue. A prior segment's would
+# restore stale markup on an unchanged export; dropping the new one loses it.
 _SRT_REPLACED_FIELDS = {
     "id",
     "start",
@@ -133,6 +169,8 @@ _SRT_REPLACED_FIELDS = {
     "translations",
     "translate_error",
     "translate_degraded",
+    *CUE_SOURCE_FIELDS,
+    CUE_SOURCE_ID,
 }
 
 
@@ -185,6 +223,7 @@ def _carry_srt_voice_metadata(
             "end": cue.get("end", 0.0),
             "text": cue.get("text", ""),
             "text_original": cue.get("text", ""),
+            **{key: cue[key] for key in (*CUE_SOURCE_FIELDS, CUE_SOURCE_ID) if key in cue},
         }
         if not merged.get("speaker_id"):
             merged["speaker_id"] = cue.get("speaker_id") or "Speaker 1"
@@ -243,7 +282,7 @@ def dub_parse_subtitle_text(req: ParseSubtitleTextRequest):
     }
 
 
-@router.post("/dub/import-srt/{job_id}")
+@router.post("/dub/import-srt/{job_id}", dependencies=[Depends(require_admin)])
 async def dub_import_srt(job_id: str, file: UploadFile = File(...)):
     """Replace `job["segments"]` with timestamps + text parsed from an SRT
     file. Used as a fallback when Whisper mis-transcribes — the user can
@@ -259,15 +298,13 @@ async def dub_import_srt(job_id: str, file: UploadFile = File(...)):
     try:
         raw_bytes = await file.read()
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Could not read uploaded file: {e}") from e
+        raise HTTPException(status_code=400, detail=f"Could not read uploaded file: {scrub_text(str(e))}") from e
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded SRT file is empty.")
-    # Most SRT files are UTF-8 (with or without BOM); fall back to latin-1
-    # so legacy Windows-encoded subs don't blow up the import.
-    try:
-        text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw_bytes.decode("latin-1", errors="replace")
+    # Most SRT files are UTF-8, but Windows subtitle tools also save UTF-16
+    # (with a BOM) and Windows-1252; decode those instead of finding no cues.
+    from services.text_upload import decode_text_upload
+    text = decode_text_upload(raw_bytes)
 
     from services.srt_parser import parse_srt
     result = parse_srt(text)
@@ -300,36 +337,39 @@ async def dub_import_srt(job_id: str, file: UploadFile = File(...)):
     else:
         segments = result.segments
 
-    prior_segments = [
-        segment for segment in (job.get("segments") or []) if isinstance(segment, dict)
-    ]
-    segments, segment_clones = _carry_srt_voice_metadata(
-        segments,
-        prior_segments,
-        job.get("segment_clones"),
-        job.get("speaker_clones"),
-    )
-    job["segments"] = segments
-    job["segment_clones"] = segment_clones
-    # A pooled speaker clone is keyed only by a display label. Replacement
-    # cues can reuse that label without overlapping the original speaker, so
-    # retain matched pooled references as segment-specific clones above and
-    # drop the global map before rebuilding the cast.
-    job["speaker_clones"] = {}
-    if segment_clones:
-        from services.speaker_clone import build_cast_sources
+    from services.speaker_clone import build_cast_sources
 
-        job["cast_sources"] = build_cast_sources(
+    # Select the references to keep and save them in one locked step. Selected
+    # outside the lock, they could come from a transcript that a finishing
+    # transcription replaces, and whose reference folder it then deletes,
+    # before this import saves them. Under the lock a render or transcription
+    # finishing meanwhile sees either the old subtitles or all imported ones.
+    with dub_pipeline._dub_jobs_lock:
+        prior_segments = [
+            segment for segment in (job.get("segments") or []) if isinstance(segment, dict)
+        ]
+        segments, segment_clones = _carry_srt_voice_metadata(
             segments,
-            None,
-            segment_clones,
+            prior_segments,
+            job.get("segment_clones"),
+            job.get("speaker_clones"),
         )
-    else:
-        job.pop("cast_sources", None)
-    # `source_lang` stays whatever the user (or the upload step) set; we
-    # don't try to language-detect off the cue text — that's noisy and the
-    # user usually knows what their .srt is.
-    _save_job(job_id, job)
+        replace_source_segments(job, segments)
+        job.pop("source_lang_detection_missing", None)
+        job["segment_clones"] = segment_clones
+        # A pooled speaker clone is keyed only by a display label. Replacement
+        # cues can reuse that label without overlapping the original speaker, so
+        # retain matched pooled references as segment-specific clones above and
+        # drop the global map before rebuilding the cast.
+        job["speaker_clones"] = {}
+        if segment_clones:
+            job["cast_sources"] = build_cast_sources(segments, None, segment_clones)
+        else:
+            job.pop("cast_sources", None)
+        # `source_lang` stays whatever the user (or the upload step) set; we
+        # don't try to language-detect off the cue text — that's noisy and the
+        # user usually knows what their .srt is.
+        _save_job(job_id, job)
     logger.info(
         "Imported %d cue(s) from .srt for job %s (skipped=%d, overlap_shifted=%d, clamped=%d)",
         len(segments), log_safe(job_id), result.skipped_cues, result.dropped_overlaps, clamped,
@@ -380,18 +420,20 @@ def _prepare_downloaded_caption_segments(cues: list[dict], duration: float) -> l
         except (TypeError, ValueError):
             return 0.0
 
-    def remove_repeated_prefix(previous: str, current: str) -> str:
+    def remove_repeated_prefix(previous: str, current: str, whole: bool = False) -> str:
         previous_words = previous.split()
         current_words = current.split()
         folded_previous = [word.casefold() for word in previous_words]
         folded_current = [word.casefold() for word in current_words]
-        for count in range(min(len(previous_words), len(current_words)), 0, -1):
+        shortest = len(previous_words) if whole else 1
+        for count in range(min(len(previous_words), len(current_words)), shortest - 1, -1):
             if folded_previous[-count:] == folded_current[:count]:
                 return " ".join(current_words[count:])
         return current
 
     prepared: list[dict] = []
     previous_end = 0.0
+    rollup_bridge_end: float | None = None
     ordered = sorted((cue for cue in cues if isinstance(cue, dict)), key=cue_start)
     for index, cue in enumerate(ordered):
         try:
@@ -404,11 +446,23 @@ def _prepare_downloaded_caption_segments(cues: list[dict], duration: float) -> l
             if raw_start >= duration:
                 continue
             end = min(end, duration)
-        if prepared and raw_start < previous_end:
-            text = remove_repeated_prefix(prepared[-1]["text"], text)
+        # YouTube roll-ups insert a tiny repeated cue between spoken lines.
+        # Touching timestamps plus equal text alone are not evidence of a
+        # roll-up: a speaker can deliberately repeat a word or entire phrase.
+        # Only trim at that boundary for the bridge itself or its next cue.
+        touching = raw_start == previous_end
+        short_bridge = 0 < end - raw_start <= 0.05
+        follows_bridge = rollup_bridge_end == raw_start
+        rollup_bridge_end = None
+        if prepared and (
+            raw_start < previous_end or (touching and (short_bridge or follows_bridge))
+        ):
+            text = remove_repeated_prefix(prepared[-1]["text"], text, whole=touching)
             if not text:
                 prepared[-1]["end"] = round(max(previous_end, end), 3)
                 previous_end = max(previous_end, end)
+                if touching and short_bridge:
+                    rollup_bridge_end = previous_end
                 continue
         # Caption hosts commonly emit slightly overlapping cues. Dubbing needs
         # a monotonic timeline, so trim the later cue rather than manufacture
@@ -436,7 +490,7 @@ def _prepare_downloaded_caption_segments(cues: list[dict], duration: float) -> l
     ]
 
 
-@router.post("/dub/use-downloaded-captions/{job_id}")
+@router.post("/dub/use-downloaded-captions/{job_id}", dependencies=[Depends(require_admin)])
 def dub_use_downloaded_captions(job_id: str):
     """Seed a prepared Dub job from its downloaded caption track."""
     job = _get_job(job_id)
@@ -459,16 +513,22 @@ def dub_use_downloaded_captions(job_id: str):
         raise HTTPException(status_code=422, detail="Downloaded captions contain no usable cues")
 
     source_lang = job.get("source_lang_override") or _detected_source_lang(caption_lang)
-    job["segments"] = segments
-    job["source_lang"] = source_lang
-    job["full_transcript"] = " ".join(segment["text"] for segment in segments)
-    # Caption files contain timing and text, but no trustworthy speaker or
-    # reference-audio attribution. Never retain stale clone maps from a prior
-    # transcript on the same job.
-    job["segment_clones"] = {}
-    job["speaker_clones"] = {}
-    job.pop("cast_sources", None)
-    _save_job(job_id, job)
+    with dub_pipeline._dub_jobs_lock:
+        replace_source_segments(job, segments)
+        # An unrecognised caption tag must ask for the language, not fall back to English.
+        if source_lang is None:
+            job["source_lang_detection_missing"] = True
+        else:
+            job.pop("source_lang_detection_missing", None)
+        job["source_lang"] = source_lang
+        job["full_transcript"] = " ".join(segment["text"] for segment in segments)
+        # Caption files contain timing and text, but no trustworthy speaker or
+        # reference-audio attribution. Never retain stale clone maps from a
+        # prior transcript on the same job.
+        job["segment_clones"] = {}
+        job["speaker_clones"] = {}
+        job.pop("cast_sources", None)
+        _save_job(job_id, job)
     return {
         "segments": segments,
         "source_lang": source_lang,
@@ -477,17 +537,68 @@ def dub_use_downloaded_captions(job_id: str):
     }
 
 
-@router.post("/dub/cleanup-segments/{job_id}")
-def dub_cleanup_segments(job_id: str):
-    """Re-run merge/stitch passes on a job's existing segments to drop fragments."""
+@router.post("/dub/cleanup-segments/{job_id}", dependencies=[Depends(require_admin)])
+def dub_cleanup_segments(job_id: str, req: Optional[CleanupSegmentsRequest] = None):
+    """Merge fragments and stitch split sentences in a job's segments.
+
+    With a body, the editor's own segments are cleaned and handed back
+    untouched on the server, so the client can apply the result as an edit
+    the user can undo. Without one, the stored segments are cleaned and saved.
+    """
     job = _get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    segments = job.get("segments") or []
-    cleaned = clean_up_segments(segments)
-    job["segments"] = cleaned
-    _save_job(job_id, job)
-    return {"segments": cleaned, "before": len(segments), "after": len(cleaned)}
+    if req is not None:
+        cleaned = clean_up_segments(req.segments)
+        return {"segments": cleaned, "before": len(req.segments), "after": len(cleaned)}
+    with dub_pipeline._dub_jobs_lock:
+        stored = job.get("segments") or []
+        cleaned = clean_up_segments(stored)
+        replace_source_segments(job, cleaned)
+        _save_job(job_id, job)
+    return {"segments": cleaned, "before": len(stored), "after": len(cleaned)}
+
+
+@router.post("/dub/sync-transcript/{job_id}", dependencies=[Depends(require_admin)])
+def dub_sync_transcript(job_id: str, req: TranscriptSyncRequest):
+    """Store the editor's transcript while the job has no dub yet (#3393).
+
+    Exporting the original video or audio with subtitles needs no generated
+    track, but the subtitle writers read ``job["segments"]``, which still
+    holds the raw transcription. Once a dub exists its exports must keep the
+    segments that dub was rendered from, so this refuses to overwrite them.
+    Per-row metadata (speaker, word timings, cue sources) is carried over by
+    stable id; text and timing come from the editor.
+    """
+    job = _get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    with dub_pipeline._dub_jobs_lock:
+        if job.get("dubbed_tracks"):
+            raise HTTPException(
+                status_code=409,
+                detail="This project already has a dub; its exports use the dubbed lines.",
+            )
+        existing = [row for row in (job.get("segments") or []) if isinstance(row, dict)]
+        by_id = {str(row["id"]): row for row in existing if row.get("id") is not None}
+        rows = []
+        for segment in req.segments:
+            previous = by_id.get(segment.id) if segment.id is not None else None
+            row = dict(previous) if previous else {}
+            if segment.id is not None:
+                row["id"] = segment.id
+            if previous is None or previous.get("text") != segment.text:
+                # Word timings belong to the transcribed words, not edited text.
+                row.pop("words", None)
+            row["start"] = segment.start
+            row["end"] = max(segment.start, segment.end)
+            row["text"] = segment.text
+            row["text_original"] = segment.text_original or segment.text
+            vouch_cue_source(row, segment.text, segment.cue_source_id)
+            rows.append(row)
+        replace_source_segments(job, rows)
+        _save_job(job_id, job)
+    return {"segments": len(rows)}
 
 
 @router.post("/dub/abort/{job_id}")
@@ -495,18 +606,28 @@ def dub_abort(job_id: str):
     """Cancel in-flight upload/transcribe subprocesses for a job."""
     with _active_procs_lock:
         had_procs = bool(_active_procs.get(job_id))
-    _kill_job_procs(job_id)
+    # Flag first: a kill that lands before it reads as an encoder crash to the
+    # hardware-encode fallback, which would restart the work after the sweep.
+    job = _dub_jobs.get(job_id)
+    had_flag = job is not None and "aborted" in job
+    prior_flag = job.get("aborted") if job is not None else None
+    if job is not None:
+        job["aborted"] = True
     try:
+        _kill_job_procs(job_id)
         had_task = task_manager.cancel_task(job_id)
     except Exception as exc:
+        # A failed abort leaves the job retryable, not marked aborted.
+        if job is not None:
+            if had_flag:
+                job["aborted"] = prior_flag
+            else:
+                job.pop("aborted", None)
         logger.warning("Dub task cancellation failed")
         raise HTTPException(
             status_code=503,
             detail="The dub could not be fully aborted. Retry the abort operation.",
         ) from exc
-    job = _dub_jobs.get(job_id)
-    if job is not None:
-        job["aborted"] = True
     # Cancellation is idempotent: a missing active task means it already
     # stopped between the renderer aborting its stream and this request.
     return {
@@ -522,7 +643,7 @@ def list_dub_history():
         rows = conn.execute("SELECT * FROM dub_history ORDER BY created_at DESC LIMIT 30").fetchall()
     return [dict(r) for r in rows]
 
-@router.delete("/dub/history")
+@router.delete("/dub/history", dependencies=[Depends(require_admin)])
 def clear_dub_history():
     """Delete persisted dub rows and their on-disk dirs (scoped to known IDs)."""
     with db_conn() as conn:
@@ -544,7 +665,7 @@ def clear_dub_history():
     event_bus.emit("dub_history")
     return {"cleared": True, "count": len(ids)}
 
-@router.delete("/dub/history/{history_id}")
+@router.delete("/dub/history/{history_id}", dependencies=[Depends(require_admin)])
 def delete_single_dub_history(history_id: str):
     def _delete_row():
         with db_conn() as conn:
@@ -568,6 +689,9 @@ def delete_single_dub_history(history_id: str):
             "dub delete %s: history row removed but directory kept — still "
             "referenced by job(s) %s (#1331)", log_safe(history_id), log_safe(", ".join(holders)),
         )
+        # The crash-resume copies belong to the deleted job alone.
+        if safe:
+            shutil.rmtree(os.path.join(safe, ".resume"), ignore_errors=True)
     elif safe and os.path.isdir(safe):
         shutil.rmtree(safe, ignore_errors=True)
     event_bus.emit("dub_history", {"action": "deleted", "id": history_id})
@@ -575,11 +699,19 @@ def delete_single_dub_history(history_id: str):
 
 @router.post("/preview/upload")
 async def preview_upload(video: UploadFile = File(...)):
-    ext = os.path.splitext(video.filename or "video.mp4")[1].lower()
+    ext = media_upload_suffix(video.filename, ".mp4")
+    if ext is None:
+        raise HTTPException(
+            status_code=415,
+            detail=unsupported_media_detail("video", MEDIA_EXTS, os.path.splitext(video.filename or "")[1]),
+        )
     safe_name = f"{uuid.uuid4().hex[:12]}"
     vid_path = os.path.join(PREVIEW_DIR, f"{safe_name}{ext}")
     wav_path = os.path.join(PREVIEW_DIR, f"{safe_name}.wav")
     payload = await video.read()
+    if is_manifest_head(payload[:512]):
+        # A playlist/manifest named like a video: ffmpeg would follow its URLs.
+        raise InvalidMediaFileError()
 
     def _write_and_extract() -> bool:
         with open(vid_path, "wb") as f:
@@ -587,11 +719,11 @@ async def preview_upload(video: UploadFile = File(...)):
         if ext in {".wav", ".mp3", ".m4a", ".aac"}:
             return False
         try:
-            ffmpeg_cmd = [
+            ffmpeg_cmd = local_inputs_only([
                 find_ffmpeg(), "-y", "-i", vid_path,
                 "-vn", "-acodec", "pcm_s16le", "-ar", "22050", "-ac", "1",
                 wav_path
-            ]
+            ])
             subprocess.run(
                 ffmpeg_cmd, check=True,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -643,28 +775,17 @@ _ingest_gen       = dub_pipeline.ingest_pipeline
 #: Recognised audio extensions for audio-only dubbing (#119). When the client
 #: declares input_type=audio we refuse anything that isn't a known audio
 #: container so a mislabelled video can't slip past the video-skipping branch.
-_AUDIO_EXTS = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"}
+_AUDIO_EXTS = AUDIO_EXTS
 
-# Source-language choices exposed by the first-party dub UI, plus every
-# language code Whisper can write back after auto-detection. A restored job
-# may reuse that detected value as the next upload's override, so rejecting our
-# own persisted codes strands otherwise valid dubbing sessions (#1737).
-# Keeping this an allow-list still rejects language names and private-use
-# BCP-47 tags. Values are normalized to lowercase below.
-_DUB_SOURCE_LANG_CODES = frozenset({
-    "af", "sq", "am", "ar", "hy", "az", "eu", "be", "bn", "bs", "bg",
-    "my", "ca", "cmn-hans", "cmn-hant", "hr", "cs", "da", "nl", "en",
-    "et", "fi", "fr", "gl", "ka", "de", "el", "gu", "ht", "ha", "haw",
-    "he", "hi", "hu", "is", "id", "it", "ja", "jw", "kn", "kk", "km",
-    "ko", "ku", "ky", "lo", "la", "lv", "lt", "mk", "ms", "ml", "mt",
-    "mi", "mr", "mn", "ne", "no", "ps", "fa", "pl", "pt", "pa", "ro",
-    "ru", "sm", "gd", "sr", "sn", "sd", "si", "sk", "sl", "so", "es",
-    "su", "sw", "sv", "tg", "ta", "te", "th", "tr", "uk", "ur", "uz",
-    "vi", "cy", "xh", "yi", "yo", "zu",
-    "as", "ba", "bo", "br", "fo", "lb", "ln", "mg", "nn", "oc", "sa",
-    "tk", "tl", "tt", "yue", "zh",
-})
-
+def _dub_upload_disk_error() -> HTTPException:
+    return HTTPException(
+        status_code=507,
+        detail={
+            "code": "dub_upload_disk_full",
+            "docs_topic": "AUDIO_IO_FAILED",
+            "message": "Not enough disk space to upload and prepare this media. Free space in Settings → Storage, then retry.",
+        },
+    )
 
 def _source_lang_override(value: str | None) -> str | None:
     """Normalize a user-selected source language; auto/und means detect.
@@ -694,13 +815,12 @@ def _source_lang_override(value: str | None) -> str | None:
     return code
 
 
-def _detected_source_lang(value: str | None) -> str:
-    """Normalize an ASR language without truncating valid three-letter codes."""
-    code = (value or "en").split("_", 1)[0].strip().lower()
-    if code in _DUB_SOURCE_LANG_CODES:
-        return code
-    short = code[:2]
-    return short if short in _DUB_SOURCE_LANG_CODES else "en"
+
+
+def _source_language_state(job: dict, detected_lang: str | None) -> dict:
+    """Persist unknown ASR detection explicitly; the user's source override wins."""
+    source = job.get("source_lang_override") or _detected_source_lang(detected_lang)
+    return {"source_lang": source, "source_lang_detection_missing": source is None}
 
 
 @router.post("/dub/upload")
@@ -732,14 +852,30 @@ async def dub_upload(
             detail="Invalid job_id. Must be alphanumeric + hyphens/underscores only, ≤64 chars. Generate a fresh job_id or omit it to auto-create one.",
         )
     ext = os.path.splitext(video.filename or "video.mp4")[1]
-    if input_type == "audio" and ext.lower() not in _AUDIO_EXTS:
+    if input_type == "video" and media_extension(video.filename, MEDIA_EXTS, ".mp4") is None:
+        raise HTTPException(
+            status_code=415,
+            detail=unsupported_media_detail("video", MEDIA_EXTS, ext),
+        )
+    ext = ext.lower()
+    if input_type == "audio" and ext not in _AUDIO_EXTS:
         raise HTTPException(
             status_code=400,
             detail=f"Audio-only dubbing needs an audio file ({', '.join(sorted(_AUDIO_EXTS))}); got '{ext or 'no extension'}'.",
         )
 
     source_lang_override = _source_lang_override(source_lang)
-    os.makedirs(job_dir, exist_ok=True)
+    try:
+        # Atomic reservation prevents concurrent uploads from sharing a source.
+        os.makedirs(job_dir, exist_ok=False)
+    except FileExistsError:
+        await video.close()
+        raise HTTPException(status_code=409, detail="This job ID is already in use. Start a new upload.") from None
+    except OSError as exc:
+        await video.close()
+        if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) == 112:
+            raise _dub_upload_disk_error() from exc
+        raise
 
     video_path = os.path.join(job_dir, f"original{ext}")
 
@@ -751,10 +887,69 @@ async def dub_upload(
         with open(video_path, "wb") as output:
             shutil.copyfileobj(video.file, output, length=1024 * 1024)
 
+    # A successful multipart parse only means the temporary upload fits. The
+    # durable copy needs room on the data volume. Later working space depends
+    # on duration and format; do not reject small inputs with a fixed reserve.
     try:
-        await asyncio.to_thread(_stream_upload_to_disk)
+        if video.size is not None:
+            free = shutil.disk_usage(job_dir).free
+            if free < video.size:
+                raise _dub_upload_disk_error()
+    except OSError:
+        pass  # The write below still gives the authoritative OS diagnosis.
+    except HTTPException:
+        await video.close()
+        try:
+            os.rmdir(job_dir)  # Only remove the fresh, empty job directory.
+        except OSError:
+            pass  # Best effort: keep the original upload error.
+        raise
+
+    def _discard_upload():
+        try:
+            os.unlink(video_path)
+        except OSError:
+            pass  # Best effort: keep the original upload error.
+        try:
+            os.rmdir(job_dir)
+        except OSError:
+            pass  # Best effort: only remove our empty reserved directory.
+
+    copying = asyncio.create_task(asyncio.to_thread(_stream_upload_to_disk))
+    try:
+        await asyncio.shield(copying)
+    except asyncio.CancelledError:
+        # A cancelled await cannot stop a file-copy thread. Keep its input open
+        # until it stops, then remove only this reserved upload's partial copy.
+        while not copying.done():
+            try:
+                await asyncio.shield(copying)
+            except asyncio.CancelledError:
+                continue
+            except Exception:
+                break
+        try:
+            copying.result()
+        except Exception:
+            pass  # Preserve the caller's cancellation if the copy also failed.
+        _discard_upload()
+        raise
+    except OSError as exc:
+        _discard_upload()
+        if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) == 112:
+            raise _dub_upload_disk_error() from exc
+        raise
     finally:
         await video.close()
+
+    # Refuse a playlist/manifest named like media before any ffmpeg sees it.
+    try:
+        manifest = await asyncio.to_thread(is_manifest_file, video_path)
+    except OSError:
+        manifest = False  # The prep task reports the unreadable file.
+    if manifest:
+        _discard_upload()
+        raise InvalidMediaFileError()
 
     filename = video.filename or f"video{ext}"
     task_id = f"prep_{job_id}"
@@ -783,12 +978,10 @@ async def dub_ingest_url(req: DubIngestUrlRequest, request: Request):
     audio extract, Demucs, scene detect, thumbnail) happens in the background
     task and progress is streamed via /tasks/stream/{task_id}.
     """
-    url = (req.url or "").strip()
-    if not url or not (url.startswith("http://") or url.startswith("https://")):
-        raise HTTPException(
-            status_code=400,
-            detail="URL must start with http:// or https://. Paste a full video link (e.g. https://youtube.com/watch?v=…) or drop a local file instead.",
-        )
+    try:
+        url = await asyncio.to_thread(check_public_url, req.url or "")
+    except UnsafeURLError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     source_lang_override = _source_lang_override(req.source_lang)
 
     try:
@@ -809,7 +1002,7 @@ async def dub_ingest_url(req: DubIngestUrlRequest, request: Request):
     if req.cookie_file and not _cookie_transport_allowed(
         request.url.scheme,
         request.client.host if request.client else None,
-        request.headers.get("origin"),
+        request.headers.get("origin") or request.headers.get("x-voicestudio-desktop-origin"),
     ):
         raise HTTPException(
             status_code=403,
@@ -859,9 +1052,73 @@ _CHUNK_TRANSCRIBE_ATTEMPTS = max(1, int(os.environ.get("OMNIVOICE_TRANSCRIBE_CHU
 #: by Chrome's ~5 min no-response cap and by reverse-proxy idle timeouts,
 #: which the UI can only report as the generic "stream dropped" guess.
 ASR_LOAD_KEEPALIVE_S = float(os.environ.get("OMNIVOICE_ASR_LOAD_KEEPALIVE_S", "15.0"))
+#: Seconds between `ping` SSE events while a step that runs after the transcript
+#: exists (diarisation, clone extraction, reference-text refinement, model
+#: unload) is busy on an executor. Those steps can take minutes, and a stream
+#: that stays byte-silent that long is cut by the desktop webview or a proxy.
+#: Looked up at call time by `_ping_while`, so tests may patch it.
+POST_ASR_PING_S = 5.0
 
 
 _sse_event = dub_pipeline.sse_event
+
+
+class _ASRWorkLifetime:
+    """Keep model cleanup behind native work even after its waiter is cancelled."""
+
+    def __init__(self):
+        import threading
+        self._lock = threading.Lock()
+        self._closed = threading.Event()
+        self._cleaned = False
+
+    def run(self, fn):
+        with self._lock:
+            if self._closed.is_set():
+                raise RuntimeError("Transcription stream has ended")
+            return fn()
+
+    def stop(self):
+        # Reject queued work before it can touch an unloaded model.
+        self._closed.set()
+
+    def cleanup(self, fn):
+        self.stop()
+        with self._lock:
+            if self._cleaned:
+                return
+            # Claim cleanup before invoking even a non-idempotent unload.
+            self._cleaned = True
+            return fn()
+
+
+async def _ping_while(fut):
+    """Yield a ``ping`` SSE event every ``POST_ASR_PING_S`` until ``fut`` is done.
+
+    ``fut`` is an executor future or task that is already running. This helper
+    only waits; the caller reads ``fut.result()`` afterwards, so the work's own
+    exception or cancellation surfaces there unchanged.
+
+    If the consumer leaves early (``aclose()``, disconnect, cancellation) while
+    the work is still running, the work is cancelled, as awaiting it directly
+    would have done. The cleanup below never awaits, so it is safe under
+    ``GeneratorExit``.
+    """
+    try:
+        while not fut.done():
+            # asyncio.wait neither cancels `fut` on timeout nor raises its error.
+            finished, _ = await asyncio.wait({fut}, timeout=POST_ASR_PING_S)
+            if not finished:
+                yield _sse_event("ping", {})
+    finally:
+        if not fut.done():
+            def _mark_retrieved(f):
+                # Reading the state keeps asyncio from logging "never retrieved".
+                if not f.cancelled():
+                    f.exception()
+
+            fut.add_done_callback(_mark_retrieved)
+            fut.cancel()
 _prep_event_helper = dub_pipeline.prep_event  # alias; we keep the module-local _prep_event below for the inline one-liner shape
 
 #: User-facing warning emitted when auto voice cloning is skipped because the
@@ -874,17 +1131,32 @@ CLONE_SKIP_HEURISTIC_MSG = (
 )
 
 
-def _clamp_num_speakers(value) -> Optional[int]:
-    """Clamp the user's speaker-count hint to a sane 1–20 range.
+def _align_to_speech(segments, audio, sr, separated_vocals) -> None:
+    """Snap line starts, then trim line ends, to voiced speech (#280, #963, #3419).
 
-    Shared by the SSE and legacy transcribe endpoints so the two can't drift.
-    None / non-int / out-of-range → None (auto-detect), so a bad query string
-    can never break a diarization call.
+    Call only on final speaker-specific lines, after the diarization re-split.
+    Each step is best-effort: a failure leaves the ASR timing in place.
     """
-    if value is None:
-        return None
     try:
-        value = int(value)
-    except (TypeError, ValueError):
-        return None
-    return value if 1 <= value <= 20 else None
+        snap_segment_starts(segments, audio, sr, separated_vocals=separated_vocals)
+    except Exception as e:
+        logger.warning("onset alignment skipped: %s", e)
+    try:
+        trim_segment_ends(segments, audio, sr, separated_vocals=separated_vocals)
+    except Exception as e:
+        logger.warning("end trimming skipped: %s", e)
+
+
+def _diarization_pipeline_checked():
+    """``get_diarization_pipeline(return_error=True)`` behind licence acceptance.
+
+    An unaccepted selected model returns ``(None, detail)`` with the typed
+    ``model_licence_required`` detail instead of loading it (#2689).
+    """
+    try:
+        _ensure_diarisation_accepted()
+    except ModelLicenceNotAccepted as exc:
+        return None, exc.detail()
+    return get_diarization_pipeline(return_error=True)
+
+

@@ -18,7 +18,7 @@ Design notes (single source of truth for the choices):
   ``pip install git+https://…`` path was rejected because the engine
   *directory* must exist on disk anyway: the sidecar resolves its venv
   and model weights relative to it.
-* **Managed install root:** ``DATA_DIR/engines/<engine_id>/`` — always
+* **Managed install root:** ``DATA_DIR/engines/<engine_id>/`` (or ``$OMNIVOICE_ENGINES_DIR/<engine_id>/``) — always
   user-writable (works in frozen/packaged builds where ``backend/`` is
   read-only), survives app updates, and never collides with a user's own
   clone. A user-managed install (env var already pointing at their clone)
@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,9 +58,9 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
-from core.config import DATA_DIR
+from core.config import DATA_DIR, get_engines_dir
 from core.contained_subprocess import OwnedPopen, WindowsJobPopen, spawn_owned
 
 logger = logging.getLogger("omnivoice.sidecar_install")
@@ -140,6 +141,8 @@ class SidecarSpec:
     # Extra `uv venv` arguments — an interpreter pin for an upstream that
     # declares one, e.g. ("--python", "3.10").
     venv_args: tuple[str, ...] = ()
+    # Existing environments may support more minors than the preferred pin.
+    compatible_python: tuple[str, ...] = ()
     # `uv pip install` target, "{checkout}" substituted. Each upstream installs
     # differently (editable, editable with an extra, a requirements file, a
     # constraints file); the default is the editable install IndexTTS uses.
@@ -160,6 +163,19 @@ class SidecarSpec:
     # Add PyTorch's CPU index on every host, for an engine that only ever
     # runs torch on the CPU (see core.torch_indexes).
     cpu_torch_index: bool = False
+    # Install torch from PyTorch's ROCm index on a ROCm host (or with
+    # ``OMNIVOICE_TORCH_VARIANT=rocm``). Only for an engine whose own torch
+    # constraints accept the shared ROCm stack in core.torch_indexes — an
+    # engine pinning another torch version must not set this, or resolution
+    # fails loudly at install time. False keeps the engine's existing host
+    # behaviour (see _rocm_pin_args, #2371).
+    uses_rocm_index: bool = False
+    # The exact torch (and torchaudio) version an upstream pins itself, for an
+    # engine without ``torch_pins``. On a ROCm host it selects the matching
+    # build from PyTorch's ROCm index (core.torch_indexes
+    # ROCM_INDEX_TAIL_FOR_TORCH), so the sidecar can drive an AMD GPU while
+    # keeping the version upstream tested.
+    upstream_torch: str = ""
     # torch/torchaudio pins for an upstream that leaves torch unpinned. Left
     # to the resolver, PyPI's newest torch (CPU-only on Windows) pairs with a
     # CUDA torchaudio from the other index. The host picks the build of the
@@ -174,6 +190,8 @@ class SidecarSpec:
     # Require the completion marker the import probe writes. Only IndexTTS,
     # installed before the marker existed, opts out.
     requires_install_marker: bool = True
+    # Opt-in recipe revision: legacy markers stay valid for unchanged engines.
+    install_revision: str = ""
     # The weights repo is also an ordinary Model Catalogue download that the
     # engine's in-process path uses (CosyVoice). Otherwise it is one only the
     # installer can place, and a plain download is not offered for it.
@@ -224,6 +242,16 @@ def _dots_installed() -> bool:
     return is_dots_tts_installed()
 
 
+def _ming_invalidate() -> None:
+    from engines.ming_tts import bootstrap
+    bootstrap.invalidate()
+
+
+def _ming_installed() -> bool:
+    from engines.ming_tts.bootstrap import is_ming_tts_installed
+    return is_ming_tts_installed()
+
+
 def _host_family() -> str:
     """The accelerator family this host runs, or "cpu" when it cannot tell."""
     try:
@@ -233,14 +261,149 @@ def _host_family() -> str:
         return "cpu"
 
 
+def _host_machine() -> str:
+    """This host's CPU architecture, lower-cased (``x86_64``, ``aarch64``…)."""
+    import platform
+    return platform.machine().lower()
+
+
+def _local_build_pins(spec: "SidecarSpec", suffix: str) -> list[str]:
+    """The spec's torch pins forced to one local build (``+cu128``/``+cpu``).
+
+    On Linux ARM64 only torch is forced: PyTorch's cu128 and CPU indexes ship
+    aarch64 torchaudio 2.7.0 without a local label, so a forced ``+cu128`` or
+    ``+cpu`` torchaudio pin cannot resolve. An unlabelled pin is still
+    satisfied by the labelled torch under PEP 440, but which index its wheel
+    comes from is not guaranteed: on a version tie uv may take PyPI's build.
+
+    This covers the cu128 and CPU branches only. The ROCm path forces its own
+    local tags in ``_rocm_pin_args`` and is not handled here.
+    """
+    arm_linux = sys.platform == "linux" and _host_machine() in ("aarch64", "arm64")
+    # Matches exact ``torch==`` pins only, the format every spec uses today; a
+    # looser specifier (``torch>=…``) would be left unlabelled on ARM64.
+    return [
+        pin if arm_linux and not pin.startswith("torch==") else f"{pin}{suffix}"
+        for pin in spec.torch_pins
+    ]
+
+
 def _torch_pin_args(spec: "SidecarSpec") -> list[str]:
     from core.torch_indexes import UV_PIP_CPU_ARGS, UV_PIP_CU128_ARGS
 
     if _host_family() == "cuda":
-        return [f"{pin}+cu128" for pin in spec.torch_pins] + list(UV_PIP_CU128_ARGS)
+        return _local_build_pins(spec, "+cu128") + list(UV_PIP_CU128_ARGS)
     if sys.platform in ("win32", "linux"):
-        return [f"{pin}+cpu" for pin in spec.torch_pins] + list(UV_PIP_CPU_ARGS)
+        return _local_build_pins(spec, "+cpu") + list(UV_PIP_CPU_ARGS)
     return list(spec.torch_pins)
+
+
+def _rocm_index_url() -> Optional[str]:
+    """The ROCm wheel index when this sidecar should take a ROCm torch, else None.
+
+    Two ways to be on ROCm, mirroring ``scripts/setup.py::_rocm_opt_in``:
+    the host probe reports family ``rocm`` (the main venv's torch exposes HIP),
+    or the user opted in with ``OMNIVOICE_TORCH_VARIANT=rocm`` (covers a swap
+    that has not landed yet). ``OMNIVOICE_TORCH_INDEX`` overrides the index
+    exactly as it does for the main venv. Linux only: ROCm wheels ship for
+    Linux (incl. WSL2) nowhere else, and the main venv's swap degrades to a
+    warning on other platforms — a sidecar install must not hard-fail where
+    the main venv quietly keeps its default torch.
+    """
+    if sys.platform != "linux":
+        return None
+    variant = os.environ.get("OMNIVOICE_TORCH_VARIANT", "").strip().lower()
+    if _host_family() == "rocm" or variant == "rocm":
+        from core.torch_indexes import PYTORCH_ROCM_INDEX_URL
+        return os.environ.get("OMNIVOICE_TORCH_INDEX") or PYTORCH_ROCM_INDEX_URL
+    return None
+
+
+def _rocm_pin_args() -> list[str]:
+    """ROCm Torch for the shared sidecar stack, honoring custom indexes."""
+    from core.torch_indexes import ROCM_TORCH_PINS
+    from services.rocm_sidecar_index import rocm_torch_args
+
+    versions = [pin.split("==", 1)[1] for pin in ROCM_TORCH_PINS]
+    return rocm_torch_args(_rocm_index_url(), *versions,
+                           custom=bool(os.environ.get("OMNIVOICE_TORCH_INDEX")))
+
+
+def _spec_torch_versions(spec: "SidecarSpec") -> tuple[str, str] | None:
+    """The exact (torch, torchaudio) versions this engine installs, if known.
+
+    From the spec's own pins, its declared upstream pin, or (dots.tts) the
+    ``torch==`` line of the upstream constraints file in the checkout.
+    """
+    pins = dict(
+        pin.split("==", 1) for pin in spec.torch_pins
+        if pin.startswith(("torch==", "torchaudio=="))
+    )
+    if "torch" in pins:
+        return pins["torch"], pins.get("torchaudio", pins["torch"])
+    if spec.upstream_torch:
+        return spec.upstream_torch, spec.upstream_torch
+    if spec.engine_id == "dots-tts":
+        constraints = managed_checkout(spec) / "constraints" / "recommended.txt"
+        try:
+            text = constraints.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            return None
+        found = dict(re.findall(
+            r"(?m)^(torch|torchaudio)\s*==\s*([0-9][0-9.]*)\s*(?:#.*)?$", text,
+        ))
+        if "torch" in found:
+            return found["torch"], found.get("torchaudio", found["torch"])
+    return None
+
+
+def _spec_rocm_torch_args(spec: "SidecarSpec") -> Optional[list[str]]:
+    """Resolve ROCm pins without rewriting a user-selected mirror."""
+    index = _rocm_index_url()
+    if index is None:
+        return None
+    if spec.uses_rocm_index:
+        return _rocm_pin_args()
+    versions = _spec_torch_versions(spec)
+    if versions is None:
+        return None
+    from services.rocm_sidecar_index import rocm_torch_args
+
+    return rocm_torch_args(index, *versions,
+                           custom=bool(os.environ.get("OMNIVOICE_TORCH_INDEX")))
+
+
+def venv_torch_hip(venv_dir: Path) -> Optional[bool]:
+    """``True``/``False`` when the venv's torch is/isn't a ROCm build, ``None``
+    when that cannot be told (no torch wheel found, unreadable file).
+
+    Reads the wheel's generated ``version.py`` instead of importing torch, so it
+    is safe on every engine-list refresh."""
+    matches = sorted((venv_dir / "lib").glob("python*/site-packages/torch/version.py"))
+    if not matches:
+        win_version = venv_dir / "Lib" / "site-packages" / "torch" / "version.py"
+        if win_version.is_file():
+            matches = [win_version]
+    if not matches:
+        return None
+    try:
+        text = matches[0].read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    hip_set = re.search(r"^hip(?:\s*:[^=]*)?\s*=\s*['\"][^'\"]+['\"]", text, re.M)
+    return bool(hip_set) or "+rocm" in text
+
+
+def _venv_torch_is_rocm(venv_dir: Path) -> bool:
+    """True when the venv's installed torch is a ROCm build.
+
+    Reads the wheel's generated ``version.py`` — ``hip`` set, or a ``+rocm``
+    local version — instead of importing torch: this runs inside ``_healthy``
+    on every engine-list refresh, where an import probe would cost the
+    seconds the completion marker exists to avoid (see
+    ``_install_marker_valid``). Missing file = no torch = not ROCm, so a
+    broken deps step is offered the repair too."""
+    return bool(venv_torch_hip(venv_dir))
 
 
 def _moss_host() -> tuple[bool, str]:
@@ -253,12 +416,36 @@ def _moss_host() -> tuple[bool, str]:
     )
 
 
+def _sfx_installed() -> bool:
+    from engines.moss_sfx.bootstrap import is_sfx_installed
+    return is_sfx_installed()
+
+
+def _sfx_host() -> tuple[bool, str]:
+    from engines.moss_sfx import host_support
+    return host_support()
+
+
 def _dots_host() -> tuple[bool, str]:
     if sys.platform != "win32":
         return True, ""
     return False, (
-        "dots.tts publishes no Windows install. Run VoiceStudio on Linux or "
-        "macOS, or under WSL2, to use it."
+        "dots.tts publishes no Windows install. Use the audio.cpp dots.tts "
+        "engine instead, which runs natively on Windows."
+    )
+
+
+def _ming_host() -> tuple[bool, str]:
+    # Upstream tests torch 2.6 + CUDA 12.4 on NVIDIA Linux only. Its pinned
+    # torch==2.6.0 is the CUDA build from PyPI on Linux but CPU-only on Windows,
+    # and the app's shared CUDA index (cu128) has no 2.6.0, so the one-click
+    # install cannot give Windows a CUDA torch.
+    if sys.platform == "linux" and _host_family() == "cuda":
+        return True, ""
+    return False, (
+        "Ming-3.0-tts's one-click install is for Linux with an NVIDIA GPU "
+        "(upstream tests CUDA only). On other machines pick another engine; "
+        "its guide covers a manual install on a CUDA host."
     )
 
 
@@ -305,6 +492,8 @@ SPECS: dict[str, SidecarSpec] = {
         checkout_dirname="index-tts-2.5",
         env_var="OMNIVOICE_INDEXTTS_DIR",
         probe_module="indextts.infer_v2_5",
+        venv_args=("--python", "3.11"),
+        compatible_python=("3.10", "3.11"),
         repo_ref="indextts-2.5",
         source_revision="bf2e967fac7933197143b017a60820b1ad40c448",
         source_required_path="indextts/infer_v2_5.py",
@@ -327,6 +516,9 @@ SPECS: dict[str, SidecarSpec] = {
         # Installed before the completion marker existed; its weights
         # marker already proves a finished install.
         requires_install_marker=False,
+        # Upstream routes torch/torchaudio to the cu128 index on Linux and
+        # Windows, which sees no AMD GPU — take the ROCm build on ROCm hosts.
+        uses_rocm_index=True,
     ),
     # Pinned to the upstream commits current on 2026-09-10. Weights are not
     # fetched here: each engine downloads them into the shared HF cache on its
@@ -346,7 +538,10 @@ SPECS: dict[str, SidecarSpec] = {
         source_revision="934d6826b084c46a0d033402174d5f8ac4ed2519",
         source_required_path="pyproject.toml",
         venv_args=("--python", "3.11"),
-        install_args=("-e", "{checkout}[torch-runtime]"),
+        # == permits the +cu128 decoder, which requires NVIDIA NPP even
+        # for CPU reference-audio decoding. === excludes that local build.
+        install_args=("-e", "{checkout}[torch-runtime]", "torchcodec===0.8.1"),
+        install_revision="cpu-decoder-v1",
         uses_cuda_index=True,
         host_supported=_moss_host,
         docs_path="docs/engines/moss-tts-v15.md",
@@ -379,8 +574,10 @@ SPECS: dict[str, SidecarSpec] = {
         venv_args=("--python", "3.10"),
         install_args=("-r", "{checkout}/requirements.txt"),
         # torch==2.7.0: CPU-only from PyPI on Windows; the CUDA index supplies
-        # 2.7.0+cu128, which satisfies the same pin.
+        # 2.7.0+cu128, which satisfies the same pin. A ROCm host takes
+        # 2.7.0+rocm6.3 instead (upstream_torch).
         uses_cuda_index=True,
+        upstream_torch="2.7.0",
         docs_path="docs/engines/confucius4-tts.md",
         # ~7 GB venv now, ~5 GB of weights on first synthesis.
         required_bytes=14 * _GIB,
@@ -405,7 +602,7 @@ SPECS: dict[str, SidecarSpec] = {
         source_required_path="constraints/recommended.txt",
         # Upstream requires-python is >=3.10,<3.13.
         venv_args=("--python", "3.11"),
-        install_args=("-e", "{checkout}", "-c", "{checkout}/constraints/recommended.txt"),
+        install_args=("-e", "{checkout}", "-c", "{checkout_uri}/constraints/recommended.txt"),
         host_supported=_dots_host,
         docs_path="docs/engines/dots-tts.md",
         # ~7 GB venv now, ~9 GB checkpoint on first synthesis.
@@ -415,6 +612,73 @@ SPECS: dict[str, SidecarSpec] = {
         disk_confidence="estimated",
         invalidate=_dots_invalidate,
         installed_probe=_dots_installed,
+    ),
+    # Ming-3.0-tts-0.5b (#3793). Upstream is not pip-installable (flat modules,
+    # requirements.txt only); the sidecar puts the checkout on sys.path. The
+    # ~3 GB weights come only from the Model Catalogue row the user starts.
+    "ming-tts": SidecarSpec(
+        engine_id="ming-tts",
+        display_name="Ming-3.0-tts",
+        repo_url="https://github.com/inclusionAI/Ming-3.0-tts.git",
+        tarball_url=(
+            "https://github.com/inclusionAI/Ming-3.0-tts/archive/"
+            "a39b80660bdc5a4394d5e1d41af6dbfd9c443a54.tar.gz"
+        ),
+        checkout_dirname="Ming-3.0-tts",
+        env_var="OMNIVOICE_MING_TTS_DIR",
+        probe_module="ming_tts",
+        probe_code="import sys; sys.path.insert(0, {checkout_repr}); import ming_tts",
+        source_revision="a39b80660bdc5a4394d5e1d41af6dbfd9c443a54",
+        # No pyproject.toml upstream: requirements.txt is its manifest.
+        source_manifest="requirements.txt",
+        source_required_path="ming_tts.py",
+        # The upstream flash-attn wheel and the tiny model both target 3.10.
+        venv_args=("--python", "3.10"),
+        install_args=("-r", "{checkout}/requirements.txt"),
+        host_supported=_ming_host,
+        docs_path="docs/engines/ming-tts.md",
+        # ~7 GB venv (torch 2.6 + CUDA libs), ~3 GB of weights from the Model Catalogue.
+        required_bytes=12 * _GIB,
+        dependency_bytes=8 * _GIB,
+        temporary_free_bytes=8 * _GIB,
+        disk_confidence="estimated",
+        invalidate=_ming_invalidate,
+        installed_probe=_ming_installed,
+    ),
+    # MOSS-SoundEffect v2.0 (#3577): text to sound effects, not speech. Upstream
+    # pins numpy==1.26.4 / transformers==4.57.1 and CUDA 12.8 torch 2.9.0, so it
+    # gets its own Python 3.12 venv; the weights are the diffusers-style v2.0
+    # repository, downloaded only when the user clicks Install.
+    "moss-soundeffect": SidecarSpec(
+        engine_id="moss-soundeffect",
+        display_name="MOSS-SoundEffect v2.0",
+        repo_url="https://github.com/OpenMOSS/MOSS-TTS.git",
+        tarball_url=(
+            "https://github.com/OpenMOSS/MOSS-TTS/archive/"
+            "934d6826b084c46a0d033402174d5f8ac4ed2519.tar.gz"
+        ),
+        checkout_dirname="MOSS-TTS",
+        env_var="OMNIVOICE_MOSS_SFX_DIR",
+        probe_module="moss_soundeffect_v2",
+        source_revision="934d6826b084c46a0d033402174d5f8ac4ed2519",
+        source_required_path="moss_soundeffect_v2/pyproject.toml",
+        # Upstream requires-python is >=3.12.
+        venv_args=("--python", "3.12"),
+        install_args=("-e", "{checkout}/moss_soundeffect_v2"),
+        torch_pins=("torch==2.9.0", "torchaudio==2.9.0", "torchvision==0.24.0"),
+        weights_repo_id="OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+        weights_revision="e35df4d82fbe87fcd5d14e5d100e349c0c3c076d",
+        weights_subdir="checkpoints",
+        weights_config_names=("model_index.json",),
+        host_supported=_sfx_host,
+        docs_path="docs/engines/moss-soundeffect.md",
+        # ~8 GB venv (CUDA torch + gradio + audiotools) and 11.2 GB of weights.
+        required_bytes=22 * _GIB,
+        weights_bytes=11_230_170_282,
+        dependency_bytes=8 * _GIB,
+        temporary_free_bytes=8 * _GIB,
+        disk_confidence="estimated",
+        installed_probe=_sfx_installed,
     ),
     # PyPI packages rather than repositories: nothing to clone, and the managed
     # root holds only the engine's own venv. The pins are the app's own
@@ -496,11 +760,25 @@ SPECS: dict[str, SidecarSpec] = {
         checkout_dirname="MOSS-TTS-Nano",
         env_var="OMNIVOICE_MOSS_TTS_NANO_DIR",
         probe_module="moss_tts_nano_runtime",
+        probe_code=(
+            "import moss_tts_nano_runtime, torchaudio\n"
+            "if not torchaudio.list_audio_backends():\n"
+            "    raise RuntimeError('torchaudio has no I/O backend (install soundfile)')"
+        ),
         source_revision="8b7bcc9341b3b4ef3a3a58ba1338a7d85ff133eb",
         source_required_path="moss_tts_nano_runtime.py",
         docs_path="docs/engines/moss-tts-nano.md",
         venv_args=("--python", "3.11"),
+        # Upstream's pyproject pins torchaudio==2.7.0 but ships no I/O backend
+        # — torchaudio 2.7 dispatches load/save to soundfile/torchcodec, and
+        # the engine cannot read its own bundled reference clip without one
+        # (#2100). Pulling soundfile alongside the editable install keeps
+        # every audio read inside this engine's own venv.
+        install_args=("-e", "{checkout}", "soundfile"),
+        install_revision="audio-backend-v1",
         uses_cuda_index=True,
+        # Upstream pins torch/torchaudio==2.7.0; a ROCm host takes +rocm6.3.
+        upstream_torch="2.7.0",
         # torch 2.7 (CUDA build on NVIDIA hosts) + transformers + onnxruntime.
         # The model and its audio tokenizer download on first synthesis.
         required_bytes=8 * _GIB,
@@ -528,7 +806,8 @@ SPECS: dict[str, SidecarSpec] = {
         probe_code=(
             "import os, sys; c = {checkout_repr}; "
             "sys.path[:0] = [c, os.path.join(c, 'third_party', 'Matcha-TTS')]; "
-            "from cosyvoice.cli.cosyvoice import AutoModel"
+            "from cosyvoice.cli.cosyvoice import AutoModel; "
+            "import cosyvoice.dataset.processor; import matcha.utils"
         ),
         source_revision="074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc",
         source_manifest="requirements.txt",
@@ -543,16 +822,28 @@ SPECS: dict[str, SidecarSpec] = {
                 ),
                 required_path="matcha/__init__.py",
             ),
+            ExtraSource(
+                path="third_party/PyWorld",
+                revision="f31ad88d543fdaebbda2d0c9a5e4d4f991ae0b6c",
+                tarball_url="https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder/archive/f31ad88d543fdaebbda2d0c9a5e4d4f991ae0b6c.tar.gz",
+                required_path="pyworld/__init__.py",
+            ),
+            ExtraSource(
+                path="third_party/PyWorld/lib/World",
+                revision="d625e7608ca23a870018f01e7c562ac683d9847f",
+                tarball_url="https://github.com/mmorise/World/archive/d625e7608ca23a870018f01e7c562ac683d9847f.tar.gz",
+                required_path="src/dio.cpp",
+            ),
         ),
         venv_args=("--python", "3.10"),
-        install_args=("-r", _COSYVOICE_REQUIREMENTS),
+        install_args=("-r", _COSYVOICE_REQUIREMENTS, "{checkout}/third_party/PyWorld"),
+        install_revision="rocm-routing-v5",
         torch_pins=("torch==2.7.0", "torchaudio==2.7.0"),
         weights_repo_id="FunAudioLLM/Fun-CosyVoice3-0.5B-2512",
         weights_revision="29e01c4e8d000f4bcd70751be16fa94bf3d85a18",
         weights_subdir="pretrained_models/Fun-CosyVoice3-0.5B",
         weights_config_names=("cosyvoice3.yaml",),
-        # Also a Model Catalogue download, used by the in-process engine and
-        # by remote workers that run it.
+        # Also a Model Catalogue download used by the in-process engine.
         weights_catalogue_download=True,
         weights_allow_patterns=(
             "cosyvoice3.yaml", "config.json", "configuration.json",
@@ -596,7 +887,9 @@ def installable_engine_ids() -> frozenset[str]:
 
 
 def _expand(value: str, checkout: Path) -> str:
-    return value.replace("{checkout_repr}", repr(str(checkout))).replace(
+    return value.replace("{checkout_uri}", checkout.resolve().as_uri()).replace(
+        "{checkout_repr}", repr(str(checkout))
+    ).replace(
         "{checkout}", str(checkout)
     )
 
@@ -617,11 +910,14 @@ def persistent_env_vars() -> set[str]:
 
 def managed_root(spec: SidecarSpec) -> Path:
     """Per-engine managed install root (checkout lives inside it)."""
-    return Path(DATA_DIR) / "engines" / spec.engine_id
+    return Path(get_engines_dir(DATA_DIR)) / spec.engine_id
 
 
 def managed_checkout(spec: SidecarSpec) -> Path:
-    return managed_root(spec) / spec.checkout_dirname
+    from services.sidecar_generations import selected_generation
+
+    root = managed_root(spec)
+    return selected_generation(spec, root, os.environ.get(spec.env_var)) or root / spec.checkout_dirname
 
 
 def engine_venv_python(env_var: str) -> Optional[Path]:
@@ -642,6 +938,12 @@ def engine_venv_python(env_var: str) -> Optional[Path]:
     # multi-second import on every engine-list refresh.
     if not py.is_file() or not (Path(env_dir) / _INSTALL_COMPLETE_MARKER).is_file():
         return None
+    # Apply recipe upgrades only to app-managed environments. External source
+    # installations keep their own dependency contract and marker format.
+    spec = next((s for s in SPECS.values() if s.env_var == env_var), None)
+    if spec and Path(env_dir) == managed_checkout(spec):
+        if not _install_marker_valid(spec, Path(env_dir)):
+            return None
     return py
 
 
@@ -660,10 +962,16 @@ def _venv_python(venv_dir: Path) -> Path:
 
 
 def _locate_uv() -> Optional[str]:
-    """Find uv: bundled (Tauri-set OMNIVOICE_BUNDLED_UV) first, then PATH.
+    """Find uv: bundled (shell-set OMNIVOICE_BUNDLED_UV) first, then PATH.
 
     Same resolution order as engines.indextts.bootstrap._locate_uv — the
     canonical uv-resolution pattern for sidecar venvs.
+
+    The desktop shell sets OMNIVOICE_BUNDLED_UV because PATH alone cannot find
+    the packaged uv: it ships in the app's own resources directory, which is on
+    nobody's PATH, and a GUI launch does not inherit the shell's PATH additions
+    either (#2215). Without it every sidecar installer fails preflight on a
+    clean install even though the binary is right there in the bundle.
     """
     bundled = os.environ.get("OMNIVOICE_BUNDLED_UV")
     if bundled and Path(bundled).is_file():
@@ -822,6 +1130,14 @@ def disk_space_error(spec: SidecarSpec) -> Optional[str]:
     # marker makes _step_fetch_source delete the whole checkout.
     preserved, dependency_peak_credit = _preserved_install_bytes(spec, checkout)
     remaining = max(0, spec.required_bytes - preserved)
+    rocm_args = _spec_rocm_torch_args(spec)
+    if (rocm_args is not None or
+            (spec.engine_id == "dots-tts" and _rocm_index_url() is not None)):
+        from services.rocm_sidecar_index import rocm_minimum_install_bytes
+
+        torch_pin = next((arg for arg in rocm_args or () if arg.startswith("torch==")), None)
+        version = torch_pin.split("==", 1)[1].split("+", 1)[0] if torch_pin else None
+        remaining = max(remaining, rocm_minimum_install_bytes(spec.required_bytes, preserved, version))
     if spec.temporary_free_bytes is not None:
         # Resumable model weights are unrelated to uv's dependency-build peak.
         remaining = max(
@@ -860,6 +1176,11 @@ STEP_IDS = (
 _jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
 
+from core import activity as _activity  # noqa: E402
+
+_activity.register_probe("engine-installs", lambda: any(
+    job.get("state") == "running" for job in list(_jobs.values())))
+
 # Guards each job's log deque: the worker thread appends while the status
 # poll copies it, and list() over a deque raises RuntimeError if it mutates
 # mid-iteration. One module-level lock is plenty — appends are tiny and at
@@ -893,6 +1214,83 @@ def _job_step(job: dict, step_id: str) -> dict:
     return next(s for s in job["steps"] if s["id"] == step_id)
 
 
+_DISK_FULL_REMEDIATION = (
+    "The disk is full. Free up space (or move VoiceStudio's data directory to a "
+    "larger volume), then re-run the install — it resumes from where it stopped."
+)
+
+
+def _redact(exc: BaseException) -> str:
+    """Exception text with home-directory paths and tokens scrubbed, since a
+    step error is persisted in the job record and log."""
+    from core.failure import sanitize
+
+    return sanitize(str(exc))
+
+
+def _is_disk_full(exc: BaseException) -> bool:
+    from core.failure import is_disk_full_error
+
+    return is_disk_full_error(exc)
+
+
+def _output_shows_disk_full(lines: Iterable[str]) -> bool:
+    """uv reports a full volume only as output text with a bare non-zero exit.
+    Pass the failing process's own output, never the shared job log: an earlier
+    step's recovered "No space left" line must not relabel a later failure."""
+    from core.failure import is_disk_full_error
+
+    return is_disk_full_error("\n".join(lines))
+
+
+# Output a source build prints when no C/C++ compiler is installed. CosyVoice
+# builds PyWORLD from source and dots.tts builds pynini, so on a machine
+# without build tools the one-click install died with only "a network hiccup,
+# re-run" (#3423). Lower-cased substrings from setuptools/distutils, MSVC
+# detection, Xcode's stub tools and meson/CMake.
+_MISSING_COMPILER_MARKERS = (
+    "microsoft visual c++ 14.0 or greater is required",
+    "unable to find vcvarsall.bat",
+    "xcrun: error: invalid active developer path",
+    "no developer tools were found",
+    "unable to execute 'gcc'",
+    "unable to execute 'g++'",
+    "unable to execute 'c++'",
+    "command 'gcc' failed: no such file",
+    "command 'g++' failed: no such file",
+    "command 'c++' failed: no such file",
+    "unknown compiler(s)",
+    "no cmake_cxx_compiler could be found",
+    "no cmake_c_compiler could be found",
+)
+
+
+def _output_shows_missing_compiler(lines: Iterable[str]) -> bool:
+    """True when a failing build's own output says no compiler is installed."""
+    text = "\n".join(lines).lower()
+    return any(marker in text for marker in _MISSING_COMPILER_MARKERS)
+
+
+def _missing_compiler_remediation(platform: str = sys.platform) -> str:
+    if platform == "win32":
+        tools = (
+            "install Visual Studio Build Tools with the \"Desktop development "
+            "with C++\" workload (free from Microsoft)"
+        )
+    elif platform == "darwin":
+        tools = "run `xcode-select --install` to add Apple's Command Line Tools"
+    else:
+        tools = (
+            "install your distribution's C++ build tools (for example "
+            "`sudo apt install build-essential`)"
+        )
+    return (
+        "This engine builds part of its code on your machine and no C++ "
+        f"compiler was found. To fix it, {tools}, then re-run the install. It "
+        "resumes from where it stopped."
+    )
+
+
 def _log(job: dict, line: str) -> None:
     line = line.rstrip()
     if line:
@@ -904,7 +1302,7 @@ def _log(job: dict, line: str) -> None:
 def _serialize_job(job: Optional[dict]) -> Optional[dict]:
     if job is None:
         return None
-    out = dict(job)
+    out = {k: v for k, v in job.items() if not k.startswith("_")}
     with _log_lock:
         out["log"] = list(job["log"])
     out["steps"] = [dict(s) for s in job["steps"]]
@@ -918,12 +1316,14 @@ def get_status(engine_id: str) -> dict:
         raise KeyError(engine_id)
     with _jobs_lock:
         job = _serialize_job(_jobs.get(engine_id))
-    installed = _healthy(spec)
+    installed = _healthy(spec, check_rocm=False)
+    repair_available = installed and not _healthy(spec)
     checkout = managed_checkout(spec)
     env_dir = os.environ.get(spec.env_var)
     return {
         "engine_id": engine_id,
         "installed": installed,
+        "repair_available": repair_available,
         # True when the on-disk install is the app-managed one (uninstallable
         # from the app). A user's own clone is never "managed".
         "managed": bool(
@@ -952,7 +1352,7 @@ def _user_managed_dir(spec: SidecarSpec) -> Optional[Path]:
     return None
 
 
-def _healthy(spec: SidecarSpec) -> bool:
+def _healthy(spec: SidecarSpec, *, check_rocm: bool = True) -> bool:
     """A COMPLETE install: for a user-managed dir, trust the engine's own
     probe (their clone, their layout); for the app-managed install require
     the venv AND the fully-downloaded weights, so a partial install repairs
@@ -981,8 +1381,38 @@ def _healthy(spec: SidecarSpec) -> bool:
     # predates the marker and keeps its weights check, so no existing install
     # is asked to reinstall.
     if not spec.requires_install_marker:
+        # #2371 recipe change: on a host where the installer WOULD place a
+        # ROCm torch, a managed venv provisioned before it still carries
+        # CUDA wheels that see no AMD GPU — the engine would run on CPU
+        # while routing reports acceleration. Offer the repair exactly
+        # where it applies (the deps step is idempotent: venv and weights
+        # stay, torch is swapped). User-managed clones keep their own
+        # layout; every other host keeps "installed means installed".
+        if check_rocm and _spec_rocm_torch_args(spec) is not None:
+            return _venv_torch_is_rocm(checkout / ".venv")
         return True
-    return (checkout / _INSTALL_COMPLETE_MARKER).is_file()
+    # Same repair for marker-based engines that now take a ROCm torch on this
+    # host: a venv provisioned before still carries the CUDA/CPU wheel.
+    if check_rocm and _spec_rocm_torch_args(spec) is not None and not _venv_torch_is_rocm(checkout / ".venv"):
+        return False
+    return _install_marker_valid(spec, checkout)
+
+
+def _install_marker_valid(spec: SidecarSpec, checkout: Path) -> bool:
+    """Share the completion verdict between inventory and runtime selection."""
+    marker = checkout / _INSTALL_COMPLETE_MARKER
+    if not spec.install_revision:
+        return marker.is_file()
+    try:
+        lines = marker.read_text(encoding="utf-8").splitlines()
+        accepted = {spec.install_revision}
+        # v5 changes only requirements comments and external Torch selection.
+        # Keep working v4 installs; _healthy separately enforces HIP on AMD.
+        if spec.engine_id == "cosyvoice" and spec.install_revision == "rocm-routing-v5":
+            accepted.add("security-floors-v4")
+        return len(lines) == 2 and lines[0] == spec.probe_module and lines[1] in accepted
+    except (OSError, UnicodeError):
+        return False
 
 
 def _persist(spec: SidecarSpec) -> None:
@@ -990,13 +1420,15 @@ def _persist(spec: SidecarSpec) -> None:
     use, prefs.json ``env.*`` for the next launch, and invalidate the
     engine's memoised venv resolution so it re-probes without a restart."""
     checkout = managed_checkout(spec)
-    os.environ[spec.env_var] = str(checkout)
     from core import prefs
     prefs.set_(f"env.{spec.env_var}", str(checkout))
+    os.environ[spec.env_var] = str(checkout)
     try:
         spec.invalidate()
     except Exception:
         pass  # best-effort cache invalidation — the env var is already set
+    from services.sidecar_revisions import advance
+    advance(spec.engine_id)
 
 
 def start_install(engine_id: str) -> dict:
@@ -1028,9 +1460,14 @@ def start_install(engine_id: str) -> dict:
                 _persist(spec)
             return {"status": "already_installed", "engine": engine_id}
         job = _new_job(engine_id)
+        job["_expected_env"] = os.environ.get(spec.env_var)
+        job["_preserve_existing"] = _healthy(spec, check_rocm=False)
         _jobs[engine_id] = job
+    from core import diagnostic_reports
+    # The user-started install owns its observed grant through subprocess
+    # completion and output-drain cleanup, including an explicitly OFF owner.
     th = threading.Thread(
-        target=_run_install, args=(spec, job),
+        target=diagnostic_reports.bind_callable(_run_install), args=(spec, job),
         name=f"sidecar-install-{engine_id}", daemon=True,
     )
     th.start()
@@ -1084,6 +1521,10 @@ def uninstall(engine_id: str) -> dict:
 
 
 def _run_install(spec: SidecarSpec, job: dict) -> None:
+    stage = None
+    promotion_started = False
+    original_checkout = None
+    expected_env = job.get("_expected_env", os.environ.get(spec.env_var))
     step_fns: list[tuple[str, Callable[[SidecarSpec, dict], None]]] = [
         ("preflight", _step_preflight),
         ("fetch_source", _step_fetch_source),
@@ -1094,18 +1535,52 @@ def _run_install(spec: SidecarSpec, job: dict) -> None:
         ("persist", _step_persist),
     ]
     try:
+        try:
+            if _user_managed_dir(spec) is not None:
+                raise _StepError("The engine now points to a user-managed install.",
+                                 "Repair that installation manually or restore the managed path.")
+            if job.get("_preserve_existing") or (_healthy(spec, check_rocm=False) and _spec_rocm_torch_args(spec) is not None):
+                from core import prefs
+                from services.sidecar_generations import new_generation
+                if prefs.is_env_shadowed(spec.env_var):
+                    raise _StepError("The engine path is pinned by an external environment variable.",
+                                     "Remove that external setting and restart before repairing the managed engine.")
+                original_checkout = managed_checkout(spec)
+                stage = new_generation(spec, managed_root(spec))
+                spec = stage
+        except _StepError:
+            raise
+        except Exception as exc:
+            raise _StepError(f"Could not create a separate repair: {_redact(exc)}",
+                             "Free space or check the engine directory permissions, then retry.") from exc
         for step_id, fn in step_fns:
             step = _job_step(job, step_id)
             step["state"] = "running"
             try:
+                if step_id == "fetch_source" and stage is not None:
+                    from services.sidecar_generations import copy_preserved_checkout
+                    if os.environ.get(spec.env_var) != expected_env:
+                        raise _StepError("The selected engine path changed during repair.",
+                                         "The newer selection was kept; retry only if needed.")
+                    copy_preserved_checkout(original_checkout, managed_checkout(spec), managed_root(spec))
+                if step_id == "persist" and stage is not None and os.environ.get(spec.env_var) != expected_env:
+                    raise _StepError("The selected engine path changed during repair.",
+                                     "The newer selection was kept; retry only if needed.")
+                if step_id == "persist" and stage is not None and not _venv_torch_is_rocm(managed_checkout(spec) / ".venv"):
+                    raise _StepError("The replacement does not contain ROCm Torch.",
+                                     "Check the selected package index and retry; the existing engine remains available.")
+                if step_id == "persist" and stage is not None:
+                    promotion_started = True
                 fn(spec, job)
             except _StepError:
                 step["state"] = "error"
                 raise
             except Exception as exc:  # noqa: BLE001 — surfaced into the job
                 step["state"] = "error"
+                if _is_disk_full(exc):
+                    raise _StepError(f"{type(exc).__name__}: {_redact(exc)}", _DISK_FULL_REMEDIATION) from exc
                 raise _StepError(
-                    f"{type(exc).__name__}: {exc}",
+                    f"{type(exc).__name__}: {_redact(exc)}",
                     "Re-run the install — it resumes from where it stopped. If it "
                     f"keeps failing, see {spec.docs_path} for the manual steps.",
                 ) from exc
@@ -1114,11 +1589,20 @@ def _run_install(spec: SidecarSpec, job: dict) -> None:
         job["state"] = "succeeded"
         _log(job, f"{spec.display_name} installed successfully.")
     except _StepError as exc:
+        from core import diagnostic_reports
+        diagnostic_reports.capture_failure("install", error=exc, engine_id=spec.engine_id)
         job["state"] = "failed"
         job["error"] = str(exc)
         job["remediation"] = exc.remediation
         _log(job, f"FAILED: {exc}")
     finally:
+        if stage is not None and job["state"] == "failed" and not promotion_started:
+            from services.sidecar_generations import cleanup_failed_generation
+            if os.environ.get(stage.env_var) != str(managed_checkout(stage)):
+                try:
+                    cleanup_failed_generation(stage, managed_root(stage))
+                except OSError:
+                    _log(job, "Could not remove the failed repair generation.")
         job["finished_at"] = time.time()
 
 
@@ -1229,7 +1713,7 @@ def _source_present(spec: SidecarSpec, checkout: Path) -> bool:
         return True
     try:
         marker = (checkout / _SOURCE_REVISION_MARKER).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return marker == spec.source_revision
 
@@ -1289,7 +1773,7 @@ def _extra_source_present(extra: ExtraSource, dest: Path) -> bool:
         return False
     try:
         marker = (dest / _SOURCE_REVISION_MARKER).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return marker == extra.revision
 
@@ -1348,22 +1832,64 @@ def _safe_extract_members(tf: "tarfile.TarFile", dest: str) -> None:
         tf.extract(member, dest)
 
 
+def _existing_venv_compatible(spec: SidecarSpec, py: Path) -> bool:
+    if not spec.compatible_python:
+        return True
+    accepted = spec.compatible_python
+    try:
+        result = subprocess.run(
+            [str(py), "-I", "-c", "import sys; print('%s.%s' % sys.version_info[:2])"],
+            capture_output=True, text=True, errors="replace", timeout=15,
+        )
+        version = result.stdout.strip()
+        if result.returncode != 0 or not version or not all(
+            part.isdigit() for part in version.split(".")
+        ) or len(version.split(".")) != 2:
+            raise ValueError("interpreter did not report its Python version")
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        # TimeoutExpired includes the full command and OSError may include the
+        # user's home path. Keep job errors useful without copying either.
+        if isinstance(exc, subprocess.TimeoutExpired):
+            reason = "interpreter check timed out after 15 seconds"
+        elif isinstance(exc, OSError):
+            reason = f"{type(exc).__name__} (error {exc.errno})"
+        else:
+            reason = "interpreter did not report its Python version"
+        raise _StepError(
+            f"Could not check the existing {spec.display_name} Python environment: {reason}",
+            "Check that the environment's Python can run, then retry. "
+            "The existing environment has not been removed.",
+        ) from exc
+    return version in accepted
+
+
 def _step_create_venv(spec: SidecarSpec, job: dict) -> None:
     step = _job_step(job, "create_venv")
     checkout = managed_checkout(spec)
     venv_dir = checkout / ".venv"
     py = _venv_python(venv_dir)
     if py.is_file():
-        step["state"] = "done"
-        step["detail"] = "venv already present"
-        _log(job, f"Venv already present at {venv_dir} — skipping.")
-        return
+        if _existing_venv_compatible(spec, py):
+            step["state"] = "done"
+            step["detail"] = "venv already present"
+            _log(job, "Compatible .venv already present — skipping.")
+            return
+        # Never follow a user-provided venv symlink/junction when repairing.
+        if venv_dir.resolve() != checkout.resolve() / ".venv":
+            raise _StepError(
+                "Incompatible Python environment is linked outside its managed checkout.",
+                "Repair the linked environment manually or remove its link, then retry.",
+            )
+        _log(job, "Rebuilding incompatible .venv Python environment …")
+        (checkout / _INSTALL_COMPLETE_MARKER).unlink(missing_ok=True)
+        shutil.rmtree(venv_dir)
+        spec.invalidate()
     uv = _locate_uv()
-    _log(job, f"Creating venv at {venv_dir} …")
+    _log(job, "Creating managed .venv …")
     # Keep uv's cache on the engines volume (D:-install class) — see
     # uv_subprocess_env. The cache parent is the shared engines root, so
     # every sidecar engine reuses one cache.
-    uv_env = uv_subprocess_env(Path(DATA_DIR) / "engines")
+    uv_env = uv_subprocess_env(Path(get_engines_dir(DATA_DIR)))
     rc = _run_logged(job, [uv, "venv", str(venv_dir), *spec.venv_args],
                      timeout=_UV_VENV_TIMEOUT_S, env=uv_env)
     if rc != 0 or not py.is_file():
@@ -1390,7 +1916,14 @@ def _step_install_deps(spec: SidecarSpec, job: dict) -> None:
     uv = _locate_uv()
     _log(job, f"Installing {spec.display_name} into its venv (this can take several minutes) …")
     target = [_expand(arg, checkout) for arg in spec.install_args]
-    if spec.torch_pins:
+    if spec.engine_id == "dots-tts":
+        from engines.dots_tts.install import compatible_constraints
+        constraint = compatible_constraints(checkout / "constraints" / "recommended.txt")
+        target[target.index("-c") + 1] = constraint.resolve().as_uri()
+    rocm_args = _spec_rocm_torch_args(spec)
+    if rocm_args is not None:
+        target += rocm_args
+    elif spec.torch_pins:
         target += _torch_pin_args(spec)
     elif spec.cpu_torch_index:
         from core.torch_indexes import UV_PIP_CPU_ARGS
@@ -1400,17 +1933,33 @@ def _step_install_deps(spec: SidecarSpec, job: dict) -> None:
         target += list(UV_PIP_CU128_ARGS)
     # Always `--python <this engine's venv>`: the install can only ever land in
     # the venv this engine owns, never the app's interpreter.
+    job.pop("_last_run_output", None)
     rc = _run_logged(
         job,
         [uv, "pip", "install", "--python", str(py), *target],
         timeout=_UV_PIP_INSTALL_TIMEOUT_S,
-        env=uv_subprocess_env(Path(DATA_DIR) / "engines"),
+        env=uv_subprocess_env(Path(get_engines_dir(DATA_DIR))),
     )
     if rc != 0:
+        if _output_shows_disk_full(job.get("_last_run_output") or ()):
+            raise _StepError(f"uv pip install failed (exit {rc}): no space left on device.",
+                             _DISK_FULL_REMEDIATION)
+        if _output_shows_missing_compiler(job.get("_last_run_output") or ()):
+            raise _StepError(
+                f"uv pip install failed (exit {rc}): no C++ compiler found.",
+                _missing_compiler_remediation(),
+            )
         hint = (
             "Usually a network hiccup — re-run the install to resume. Behind a "
             "proxy, set HTTPS_PROXY in Settings → Environment first."
         )
+        if spec.engine_id == "dots-tts":
+            hint = (
+                "If the log mentions pynini or fst/util.h, install OpenFst and a "
+                "C++ compiler first (macOS: brew install openfst; Debian/Ubuntu: "
+                "sudo apt install libfst-dev libfst-tools build-essential), then "
+                "retry. See docs/engines/dots-tts.md for include/library paths. "
+            ) + hint
         if sys.platform == "win32":
             # Packages built from source (openai-whisper, for CosyVoice) nest
             # deep build folders under uv's cache; past Windows' 260-character
@@ -1453,7 +2002,10 @@ def _step_verify(spec: SidecarSpec, job: dict) -> None:
             "the engine docs.",
         )
     _job_step(job, "verify")["detail"] = f"import {spec.probe_module} OK"
-    (checkout / _INSTALL_COMPLETE_MARKER).write_text(f"{spec.probe_module}\n", encoding="utf-8")
+    marker_text = f"{spec.probe_module}\n"
+    if spec.install_revision:
+        marker_text += f"{spec.install_revision}\n"
+    (checkout / _INSTALL_COMPLETE_MARKER).write_text(marker_text, encoding="utf-8")
     _log(job, "Venv verified.")
 
 
@@ -1472,7 +2024,7 @@ def _weights_present(spec: SidecarSpec) -> bool:
     wdir = managed_checkout(spec) / spec.weights_subdir
     try:
         marker = (wdir / _WEIGHTS_COMPLETE_MARKER).read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     expected = [spec.weights_repo_id or "", spec.weights_revision or ""]
     actual = marker[:2] if len(marker) >= 2 else marker + [""]
@@ -1516,6 +2068,7 @@ def _step_fetch_weights(spec: SidecarSpec, job: dict) -> None:
 
     from huggingface_hub import snapshot_download
     from services import endpoint_race
+    from services.hf_auth import token_for_endpoint
     from services.token_resolver import resolve as resolve_token
     from utils import hf_progress
 
@@ -1543,29 +2096,48 @@ def _step_fetch_weights(spec: SidecarSpec, job: dict) -> None:
         # other model download in the app — see setup/download.py): the
         # source checkout is unpinned upstream `main` anyway, and hf_hub
         # checksum-verifies each artifact. Hence the B615 waiver below.
+        # resolve() returns a record (or None); huggingface_hub needs the string.
+        _record = resolve_token()
+        _bearer = getattr(_record, "token", None) if _record else None
+        endpoint = endpoint_race.effective_endpoint()
         kwargs: dict = {
             "repo_id": spec.weights_repo_id,
             "local_dir": str(wdir),
-            "token": resolve_token(),
+            "token": token_for_endpoint(endpoint, _bearer),
         }
         if spec.weights_revision:
             kwargs["revision"] = spec.weights_revision
         if spec.weights_allow_patterns:
             kwargs["allow_patterns"] = list(spec.weights_allow_patterns)
-        endpoint = endpoint_race.effective_endpoint()
         if endpoint:
             kwargs["endpoint"] = endpoint
         tqdm_cls = hf_progress.tracked_tqdm_class()
         if tqdm_cls is not None:
             kwargs["tqdm_class"] = tqdm_cls
-        try:
-            snapshot_download(**kwargs)  # nosec B615 — deliberate default-branch policy, see above
-        except Exception as exc:
-            raise _StepError(
-                f"Model weight download failed: {exc}",
-                "Re-run the install — the download resumes where it stopped. "
-                "Check Settings → Network (HF endpoint / proxy) if it keeps failing.",
-            ) from exc
+        for attempt in range(2):
+            try:
+                snapshot_download(**kwargs)  # nosec B615 — deliberate default-branch policy, see above
+                break
+            except Exception as exc:
+                if _is_disk_full(exc):
+                    raise _StepError(f"Model weight download failed: {_redact(exc)}", _DISK_FULL_REMEDIATION) from exc
+                # A public probe cannot prove that this repository's files
+                # work. Match setup/cache repair: only an automatic, network-
+                # classified failure that changes the winner gets one retry.
+                if attempt == 0 and endpoint_race.reselect_after_failure(spec.weights_repo_id, str(exc)):
+                    endpoint = endpoint_race.effective_endpoint()
+                    if endpoint:
+                        kwargs["endpoint"] = endpoint
+                    else:
+                        kwargs.pop("endpoint", None)
+                    kwargs["token"] = token_for_endpoint(endpoint, _bearer)
+                    _log(job, "Download endpoint changed — retrying model weights once.")
+                    continue
+                raise _StepError(
+                    f"Model weight download failed: {_redact(exc)}",
+                    "Re-run the install — the download resumes where it stopped. "
+                    "Check Settings → Network (HF endpoint / proxy) if it keeps failing.",
+                ) from exc
     finally:
         hf_progress.unregister_listener(listener_id)
         hf_progress.current_repo_id.reset(repo_token)
@@ -1607,6 +2179,9 @@ def _run_logged(job: dict, argv: list[str], *, timeout: float,
     Returns the exit code; -1 on timeout (process tree killed) or spawn
     failure. argv-list only — never a shell string — so paths with spaces
     are safe on every platform. ``env=None`` inherits the parent environment.
+    This process's own lines are also kept in ``job["_last_run_output"]`` (reset
+    per call, hidden from the status payload) so a caller can diagnose its own
+    failure without reading earlier steps' log output.
 
     The stdout drain runs on its own daemon thread and the main flow blocks
     on ``proc.wait(timeout=…)``. That bounds the step even when a grandchild
@@ -1618,6 +2193,8 @@ def _run_logged(job: dict, argv: list[str], *, timeout: float,
     # starts. POSIX links it to backend death through a control pipe; Windows
     # retains a kill-on-close Job handle in this backend process.
     popen_kwargs = _install_containment_kwargs()
+    tail: deque[str] = deque(maxlen=60)
+    job["_last_run_output"] = tail
     try:
         proc = spawn_owned(
             argv,
@@ -1638,6 +2215,7 @@ def _run_logged(job: dict, argv: list[str], *, timeout: float,
             assert proc.stdout is not None
             for line in proc.stdout:
                 _log(job, line)
+                tail.append(line)
         except (OSError, ValueError):
             pass  # pipe closed by the timeout kill — nothing left to read
 

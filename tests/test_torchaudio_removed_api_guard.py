@@ -6,15 +6,11 @@ unguarded it raises `AttributeError` inside the `ml_imports` startup phase, and
 a failure there takes the whole backend down: the desktop app sits on "starting
 backend" forever and `/health` stays 503.
 
-That is not hypothetical. RTX 50-series (Blackwell, sm_120) owners have no
-choice but to move off the pinned torch 2.8.0, which carries no sm_120 kernels,
-and the torch 2.9.x they land on brings torchaudio 2.9 with it. The one group
-forced to upgrade met a hard startup crash for a line that does nothing.
+The rule this file enforces: any torchaudio attribute that a newer release has
+deleted may only be touched inside an `if hasattr(torchaudio, "...")` block.
 
-The guard is one `hasattr`. This test is what keeps it: a cleanup pass that
-sees a no-op call and "simplifies" it by deleting the condition would restore
-the crash for every Blackwell user, and no test in the suite would notice —
-CI runs the pinned torch, where the attribute still exists.
+A pinned test environment cannot reproduce the crash, so this scans every
+backend module for such calls and fails when one is not guarded.
 """
 
 import ast
@@ -82,10 +78,9 @@ def test_no_unguarded_removed_torchaudio_api():
         bad = _unguarded_calls(path)
         if bad:
             offenders[str(path.relative_to(BACKEND.parent))] = bad
+    assert not offenders
     assert not offenders, (
-        f"These reach a torchaudio API that torchaudio 2.9 removed, with "
-        f"nothing proving it exists: {offenders}. Wrap it in "
-        '`if hasattr(torchaudio, "..."):` — unguarded it is an AttributeError '
-        "inside ml_imports, which takes the backend down on every RTX "
-        "50-series machine (#1931)."
+        "torchaudio APIs removed in 2.9 are called without a guard "
+        f"(file -> [(line, attribute)]): {offenders}. Wrap each call in "
+        '`if hasattr(torchaudio, "<name>"):`.'
     )

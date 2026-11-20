@@ -1,4 +1,5 @@
 app_id: nimiplatform.voicestudio
+public_slug: voicestudio
 display_name: VoiceStudio
 version: 0.5.9
 profile: standalone
@@ -22,7 +23,7 @@ storage_policy:
       expected_size_band: Varies with imported and generated media
 metadata:
   summary: Create voices, dub video, transcribe speech and produce audiobooks with Nimi.
-  icon: frontend/src-tauri/icons/icon.png
+  icon: electron/build/icons/icon.png
   release_notes: NIMI_RELEASE_NOTES.md
   author: VoiceStudio contributors
 local_development:

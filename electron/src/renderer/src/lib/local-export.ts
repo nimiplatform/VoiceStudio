@@ -1,14 +1,20 @@
 import { isAndroidWorkspace, webBusinessCall } from './web-connection';
 import { getBridge } from '@/components/bridge';
+import { saveNativeData } from '@/lib/native-save';
 
 export async function saveLocalFile(blob: Blob, suggestedName: string) {
-  if (isAndroidWorkspace()) return webBusinessCall<{ canceled: boolean; path?: string }>('client.download', { blob, name: suggestedName });
-  const bridge = getBridge();
-  if (bridge) {
-    return bridge.files.saveData({
+  if (isAndroidWorkspace()) {
+    return webBusinessCall<{ canceled: boolean; path?: string }>('client.download', {
+      blob,
+      name: suggestedName,
+    });
+  }
+  if (getBridge()) {
+    const saved = await saveNativeData({
       data: new Uint8Array(await blob.arrayBuffer()),
       suggestedName,
     });
+    if (saved) return saved;
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

@@ -1,5 +1,6 @@
+import { createTrayIcon } from './tray-icon';
 import { readFileSync } from 'node:fs';
-import { writeFile, rename } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { ShortcutSettings } from './shortcut-settings';
 import {
   app,
@@ -13,10 +14,11 @@ import {
 import { join } from 'node:path';
 import { backendRoot } from './backend';
 import { APP_ORIGIN } from './protocol';
-import { isTrustedRenderer } from './trusted-renderer';
+import { assertTrustedMainFrame } from './trusted-ipc';
 import { DictationOutputClient } from './dictation-output';
 import { CaptureSession, type CapturePhase } from './capture-session';
 import { activateLiveWindow, sendToLiveWindow } from './window-safety';
+import { renameWithRetry } from './rename-retry';
 
 /** Dedicated recorder owns the output IPC; ordinary app frames cannot type text. */
 export function installNativeCapture(
@@ -41,7 +43,7 @@ export function installNativeCapture(
   const trayIcon = (file: string) =>
     app.isPackaged
       ? join(process.resourcesPath, 'brand', file)
-      : join(backendRoot(), 'frontend', 'src-tauri', 'icons', file);
+      : join(backendRoot(), 'electron', 'build', 'icons', file);
   const settingsPath = join(app.getPath('userData'), 'dictation-shortcut.json');
   let saved: unknown;
   try {
@@ -65,7 +67,7 @@ export function installNativeCapture(
   const shortcuts = new ShortcutSettings(output, saved, async (accelerator) => {
     const temporary = settingsPath + '.tmp';
     await writeFile(temporary, JSON.stringify({ accelerator }), 'utf8');
-    await rename(temporary, settingsPath);
+    await renameWithRetry(temporary, settingsPath);
   });
   const capture = new CaptureSession(
     output,
@@ -89,7 +91,7 @@ export function installNativeCapture(
     if (!trayLabels) return;
     const labels = trayLabels;
     const shortcut = shortcuts.getState().accelerator;
-    tray.setImage(trayIcon(capturing ? 'tray-recording.png' : '32x32.png'));
+    tray.setImage(createTrayIcon(trayIcon(capturing ? 'tray-recording.png' : '32x32.png')));
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: labels.show, click: () => showMain() },
@@ -162,13 +164,7 @@ export function installNativeCapture(
     return win;
   }
   function assertRecorder(event: IpcMainInvokeEvent): void {
-    if (
-      !recorder ||
-      event.sender !== recorder.webContents ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !isTrustedRenderer(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL)
-    )
-      throw new Error('Untrusted recorder');
+    assertTrustedMainFrame(event, recorder, 'Untrusted recorder');
   }
   const handle = (
     name: string,
@@ -208,14 +204,7 @@ export function installNativeCapture(
   });
   handle('stop', () => capture.stop());
   function assertMain(event: IpcMainInvokeEvent): void {
-    const owner = main();
-    if (
-      !owner ||
-      event.sender !== owner.webContents ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !isTrustedRenderer(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL)
-    )
-      throw new Error('Untrusted shortcut settings');
+    assertTrustedMainFrame(event, main(), 'Untrusted shortcut settings');
   }
   ipcMain.handle('capture:getShortcut', (event) => {
     assertMain(event);
@@ -239,14 +228,7 @@ export function installNativeCapture(
     return result;
   });
   ipcMain.handle('capture:labels', (event, labels: unknown) => {
-    const owner = main();
-    if (
-      !owner ||
-      event.sender !== owner.webContents ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !isTrustedRenderer(event.senderFrame.url, process.env.ELECTRON_RENDERER_URL)
-    )
-      throw new Error('Untrusted tray labels');
+    assertTrustedMainFrame(event, main(), 'Untrusted tray labels');
     if (!labels || typeof labels !== 'object') throw new Error('Invalid labels');
     const { show, start, stop, settings, exit } = labels as Record<string, unknown>;
     if (
