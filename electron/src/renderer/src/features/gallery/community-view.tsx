@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
@@ -61,7 +62,7 @@ export function CommunityView({
   });
   const design = async (item: CommunityItem) => {
     try {
-      localStorage.setItem(
+      workspaceLocalStorage.setItem(
         STORAGE,
         JSON.stringify({
           ...readDraft(),
@@ -107,7 +108,7 @@ export function CommunityView({
         } catch {
           /* legacy preset */
         }
-        localStorage.setItem(
+        workspaceLocalStorage.setItem(
           STORAGE,
           JSON.stringify({
             ...readDraft(),

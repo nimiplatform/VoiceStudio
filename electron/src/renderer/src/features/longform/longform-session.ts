@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import {
   DEFAULT_OVERRIDES,
   overridesToRequest,
@@ -91,7 +92,7 @@ const drafts = {
   audiobook: blankLongformDraft(),
 };
 try {
-  const saved = JSON.parse(localStorage.getItem(key) || 'null');
+  const saved = JSON.parse(workspaceLocalStorage.getItem(key) || 'null');
   for (const mode of ['stories', 'audiobook'] as const) {
     const s = saved?.[mode];
     if (s && typeof s.script === 'string' && Array.isArray(s.lines))
@@ -159,6 +160,7 @@ export function editLongform(mode: Mode, value: Partial<Draft>) {
   updateDraft(mode, value);
 }
 const storage = createCoalescedJsonStorage({
+  getStorage: () => workspaceLocalStorage,
   warn: () => patch({ storageError: true }),
 });
 storage.configurePersistenceRole('main');
@@ -184,7 +186,7 @@ function updateDraft(mode: Mode, value: Partial<Draft>) {
 /** Prevent queued and pagehide writes from recreating a draft during a confirmed data reset. */
 export function clearLongformDraftForReset(): void {
   storage.suspendJsonWrites((candidate) => candidate === key);
-  localStorage.removeItem(key);
+  workspaceLocalStorage.removeItem(key);
 }
 let controller: AbortController | null = null;
 export function stopLongform() {

@@ -220,7 +220,9 @@
     "live_error_model": "Nimi 음성 인식이 준비되지 않았습니다. App Access와 AI 설정을 확인하세요.",
     "live_error_storage": "전사 내용을 저장하지 못했습니다. 현재 텍스트는 복사할 수 있습니다.",
     "live_error_backpressure": "오디오 전송이 속도를 따라가지 못해 받아쓰기를 중지했습니다.",
-    "live_error_timeout": "중지 후 최종 결과 대기 시간이 초과되었습니다. 저장된 텍스트는 유지됩니다."
+    "live_error_timeout": "중지 후 최종 결과 대기 시간이 초과되었습니다. 저장된 텍스트는 유지됩니다.",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "engineRuntime": {
     "ready": "준비",
@@ -2588,7 +2590,22 @@
     "referenceControls": "참조 음성은 표현 태그나 말투 지시를 지원하지 않습니다. 생성 전에 표현 태그를 제거하세요. 원문은 편집할 수 있도록 유지됩니다.",
     "referenceUrl": "공개 오디오 URL",
     "referenceUrlHint": "공개 오디오 URL을 가져와 재생하고 음성을 복제합니다. 가져오기는 AI를 실행하지 않습니다. 편집 또는 노이즈 제거 후에는 URL 대신 수정된 파일을 사용합니다. 로컬 파일은 공개되지 않습니다.",
-    "referencePreview": "미리 듣기 사본 다운로드"
+    "referencePreview": "미리 듣기 사본 다운로드",
+    "web_workspace": "PC에서 VoiceStudio를 열어 두고 Home → 통합에서 이 출처를 허용하세요. 이 브라우저는 해당 PC의 음성, 프로젝트와 작업을 편집하며 파일은 현재 기기에 다운로드됩니다. 초안은 이 브라우저에 저장됩니다.",
+    "web_configuration": "AI는 PC 앱에 저장된 설정을 사용합니다. PC의 VoiceStudio에서 설정 → Nimi로 변경하세요. 웹 로그인은 이 설정을 복사하거나 대체하지 않습니다.",
+    "web_pc_setting": "이 PC 설정은 PC의 VoiceStudio에서 관리하세요. 브라우저 권한이나 브라우저 파일 위치가 아닙니다.",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   },
   "voiceSelector": {
     "engineDefault": "엔진 기본값",

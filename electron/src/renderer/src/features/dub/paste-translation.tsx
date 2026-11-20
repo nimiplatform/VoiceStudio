@@ -1,3 +1,5 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangleIcon, ClipboardPasteIcon, FileTextIcon, XIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -15,16 +17,17 @@ import type { DubSegment } from './dub-session';
 const PREVIEW_LIMIT = 120;
 
 interface PasteTranslationProps {
+  fileContext?: string;
   segments: DubSegment[];
   disabled?: boolean;
   onApply: (rows: PasteTranslationRow[]) => void;
   onClose: () => void;
 }
 
-export function PasteTranslation({ segments, disabled, onApply, onClose }: PasteTranslationProps) {
+export function PasteTranslation({ segments, disabled, onApply, onClose, fileContext = 'draft' }: PasteTranslationProps) {
   const { t } = useTranslation();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState('');
+  const [text, setText] = useRemoteUiDraft('dub/translation/' + fileContext, '');
   const [cues, setCues] = useState<PasteTranslationCue[] | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parseFailed, setParseFailed] = useState(false);
@@ -113,7 +116,7 @@ export function PasteTranslation({ segments, disabled, onApply, onClose }: Paste
           }}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <input
+          <WorkspaceFileInput workspaceKey={'dub/translations/' + fileContext} disabled={disabled}
             ref={fileInput}
             type="file"
             accept=".srt,.vtt,.txt,text/plain"

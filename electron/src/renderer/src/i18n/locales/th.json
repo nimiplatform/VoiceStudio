@@ -220,7 +220,9 @@
     "live_error_model": "การรู้จำเสียง Nimi ยังไม่พร้อม โปรดตรวจสอบ App Access และการตั้งค่า AI",
     "live_error_storage": "บันทึกข้อความถอดเสียงไม่ได้ แต่ยังคัดลอกข้อความปัจจุบันได้",
     "live_error_backpressure": "การส่งเสียงตามไม่ทัน จึงหยุดการเขียนตามคำบอก",
-    "live_error_timeout": "หมดเวลารอผลลัพธ์สุดท้ายหลังหยุด ข้อความที่บันทึกไว้ยังคงอยู่"
+    "live_error_timeout": "หมดเวลารอผลลัพธ์สุดท้ายหลังหยุด ข้อความที่บันทึกไว้ยังคงอยู่",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "engineRuntime": {
     "ready": "พร้อม",
@@ -2588,7 +2590,22 @@
     "referenceControls": "เสียงอ้างอิงไม่รองรับแท็กอารมณ์หรือคำสั่งลักษณะการพูด โปรดลบแท็กก่อนสร้างเสียง ข้อความเดิมยังคงอยู่เพื่อแก้ไข",
     "referenceUrl": "URL เสียงสาธารณะ",
     "referenceUrlHint": "นำเข้า URL เสียงสาธารณะเพื่อฟังและโคลนเสียง การนำเข้าไม่เรียกใช้ AI หลังแก้ไขหรือลดเสียงรบกวนจะใช้ไฟล์ที่แก้ไขแทน URL โดยไม่เผยแพร่ไฟล์ในเครื่อง",
-    "referencePreview": "ดาวน์โหลดสำเนาเพื่อฟัง"
+    "referencePreview": "ดาวน์โหลดสำเนาเพื่อฟัง",
+    "web_workspace": "เปิด VoiceStudio บนพีซีค้างไว้และอนุญาตแหล่งนี้ใน Home → การผสานรวม เบราว์เซอร์นี้จะแก้ไขเสียง โปรเจกต์ และงานของพีซีนั้น โดยดาวน์โหลดไฟล์ลงอุปกรณ์นี้ ฉบับร่างจะอยู่ในเบราว์เซอร์นี้",
+    "web_configuration": "AI ใช้การตั้งค่าที่บันทึกไว้ในแอปพีซี เปลี่ยนได้ใน VoiceStudio บนพีซีที่ การตั้งค่า → Nimi การเข้าสู่ระบบเว็บจะไม่คัดลอกหรือแทนที่การตั้งค่านี้",
+    "web_pc_setting": "จัดการการตั้งค่าพีซีนี้ใน VoiceStudio บนพีซี นี่ไม่ใช่สิทธิ์หรือที่เก็บไฟล์ของเบราว์เซอร์",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   },
   "voiceSelector": {
     "engineDefault": "ค่าเริ่มต้นของเครื่องยนต์",

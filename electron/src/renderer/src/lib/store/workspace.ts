@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { useSyncExternalStore } from 'react';
 type Layout = {
   editingProfileId?: string | null;
@@ -9,7 +10,7 @@ const key = 'voicestudio.workspace-layout';
 const defaults: Layout = { panel: null, libraryOpen: true, libraryTab: 'voices' };
 function read(): Layout {
   try {
-    const value = JSON.parse(localStorage.getItem(key) ?? '{}');
+    const value = JSON.parse(workspaceLocalStorage.getItem(key) ?? '{}');
     return {
       panel: value?.panel === 'voice' || value?.panel === 'settings' ? value.panel : null,
       libraryOpen: typeof value?.libraryOpen === 'boolean' ? value.libraryOpen : true,
@@ -24,7 +25,7 @@ const listeners = new Set<() => void>();
 export function setWorkspace(patch: Partial<Layout>) {
   current = { ...current, ...patch };
   try {
-    localStorage.setItem(key, JSON.stringify(current));
+    workspaceLocalStorage.setItem(key, JSON.stringify(current));
   } catch {
     /* Session layout remains available. */
   }

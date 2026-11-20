@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { TrimAudio } from './trim-audio';
 import { VoiceDestinations } from './voice-destinations';
 import { placeLongformVoice } from './place-voice';
@@ -184,7 +185,7 @@ export function ImportsView() {
             {t('gallery.import_persona')}
           </Button>
         </form>
-        <input
+        <WorkspaceFileInput workspaceKey="gallery/reference" disabled={busy}
           ref={fileInput}
           type="file"
           accept="audio/*,video/*"
@@ -196,7 +197,7 @@ export function ImportsView() {
             if (file) void upload(file, false);
           }}
         />
-        <input
+        <WorkspaceFileInput workspaceKey="gallery/persona" disabled={busy}
           ref={personaInput}
           type="file"
           accept=".ovsvoice,.omnivoice"

@@ -28,6 +28,7 @@
     "src/shared/**/*",
     "src/renderer/env.d.ts",
     "../frontend/src/utils/coalescedJsonStorage.ts",
+    "../frontend/src/utils/browserWorkspaceStorage.ts",
     "../frontend/src/utils/indexedDbLongformStore.ts",
     "../frontend/src/utils/cookieExport.ts",
     "../frontend/src/api/types.ts",

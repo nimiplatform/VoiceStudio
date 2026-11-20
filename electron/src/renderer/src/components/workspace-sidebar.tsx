@@ -29,6 +29,7 @@ export function SecondarySidebar({
   size = 'default',
   variant = 'controls',
   meta,
+  defaultCollapsed = false,
 }: {
   title: string;
   icon: LucideIcon;
@@ -37,9 +38,10 @@ export function SecondarySidebar({
   size?: 'default' | 'wide' | 'spacious';
   variant?: 'controls' | 'navigation' | 'library';
   meta?: ReactNode;
+  defaultCollapsed?: boolean;
 }) {
   const { t } = useTranslation();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const dimensions = WIDTHS[size];
   const resize = usePaneResize({
     storageKey: `voicestudio.secondary-sidebar.${size}`,

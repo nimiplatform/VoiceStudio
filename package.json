@@ -23,30 +23,42 @@
     "pack": "nimi-app pack",
     "test:business": "node scripts/test-business.mjs",
     "build:business": "node scripts/build-business.mjs",
-    "test:protocol": "node scripts/test-electron-protocol.mjs"
+    "test:protocol": "node scripts/test-electron-protocol.mjs",
+    "dev:web": "nimi-app dev --platform web --realm local",
+    "dev:web-renderer": "pnpm --dir electron exec vite --config web.vite.config.ts",
+    "build:web": "pnpm --dir electron exec vite build --config web.vite.config.ts",
+    "build:mobile": "pnpm --dir electron exec vite build --config mobile.vite.config.ts",
+    "sync:android": "pnpm run build:mobile && cap sync android",
+    "dev:android": "pnpm run sync:android && cap run android --no-sync",
+    "dev:mobile": "nimi-app dev --platform mobile --realm local"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "@nimiplatform/app-tools": "^0.14.0",
+    "@nimiplatform/app-tools": "^0.16.0-rc.2",
     "@nimiplatform/nimi-coding": "0.7.0",
     "@types/node": "^24.13.3",
     "concurrently": "^10",
-    "electron": "^44.5.1",
+    "electron": "^45.0.0",
     "esbuild": "^0.28.2",
     "playwright": "^1.63.0",
     "taze": "^21",
     "turbo": "^2.10.12",
     "typescript": "^6.0.3",
     "wait-on": "^9.1.0",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "@capacitor/cli": "8.6.0"
   },
   "type": "module",
   "main": "dist-electron/main.js",
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
-    "@nimiplatform/kit": "^0.22.1",
-    "@nimiplatform/sdk": "^0.22.2",
-    "word-extractor": "1.0.4"
+    "@nimiplatform/kit": "^0.24.0-rc.1",
+    "@nimiplatform/sdk": "^0.24.0-rc.2",
+    "word-extractor": "1.0.4",
+    "@capacitor/android": "8.6.0",
+    "@capacitor/core": "8.6.0",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5"
   },
   "author": "VoiceStudio contributors"
 }

@@ -224,7 +224,9 @@
     "live_error_model": "Розпізнавання мовлення Nimi не готове. Перевірте App Access і налаштування ШІ.",
     "live_error_storage": "Не вдалося зберегти транскрипцію. Поточний текст ще можна скопіювати.",
     "live_error_backpressure": "Передавання аудіо не встигало. Диктування зупинено.",
-    "live_error_timeout": "Час очікування остаточного результату після зупинки минув. Збережений текст залишено."
+    "live_error_timeout": "Час очікування остаточного результату після зупинки минув. Збережений текст залишено.",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "engineRuntime": {
     "ready": "Готовий",
@@ -2592,7 +2594,22 @@
     "referenceControls": "Еталонні голоси не підтримують теги емоцій чи вказівки стилю. Видаліть теги перед генерацією; текст збережеться для редагування.",
     "referenceUrl": "Публічна URL-адреса аудіо",
     "referenceUrlHint": "Імпортуйте публічну URL-адресу аудіо для прослуховування та клонування голосу. Імпорт не запускає ШІ. Після редагування або зменшення шуму використовується змінений файл замість URL. Локальні файли не публікуються.",
-    "referencePreview": "Завантажити копію для прослуховування"
+    "referencePreview": "Завантажити копію для прослуховування",
+    "web_workspace": "Залиште VoiceStudio відкритим на ПК і дозвольте це джерело в Home → Інтеграції. Цей браузер редагує голоси, проєкти та завдання того ПК; файли завантажуються сюди. Чернетки залишаються в цьому браузері.",
+    "web_configuration": "ШІ використовує збережені налаштування програми на ПК. Змініть їх у VoiceStudio на ПК у розділі Налаштування → Nimi. Вхід через браузер не копіює та не замінює їх.",
+    "web_pc_setting": "Керуйте цим параметром ПК у VoiceStudio на ПК. Це не дозвіл браузера та не розташування його файлів.",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   },
   "voiceSelector": {
     "engineDefault": "Двигун за замовчуванням",

@@ -66,7 +66,7 @@ export default defineConfig({
       },
       // Workspace installs can place Scalar outside electron/node_modules.
       // Always resolve hook-owning packages from this renderer's one runtime.
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'i18next', 'react-i18next'],
     },
     optimizeDeps: {
       // Scalar's React wrapper is ESM. Prebundling it inlines a private CJS

@@ -1,4 +1,4 @@
-import { backendWebSocketUrl } from '@/lib/api/websocket';
+import { backendWebSocketUrl, createBackendSocket, type BusinessSocket } from '@/lib/api/websocket';
 import { queryKeys } from '@/lib/query';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -38,7 +38,7 @@ export function RealtimeEventSync() {
   useEffect(() => {
     if (backend.stage !== 'ready') return;
     let active = true;
-    let socket: WebSocket | null = null;
+    let socket: BusinessSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let retry = 0;
     let connecting = false;
@@ -64,7 +64,7 @@ export function RealtimeEventSync() {
         }
         const url = await backendWebSocketUrl('/ws/events', backend);
         if (!active) return;
-        socket = new WebSocket(url);
+        socket = createBackendSocket(url);
         socket.onopen = () => {
           retry = 0;
         };

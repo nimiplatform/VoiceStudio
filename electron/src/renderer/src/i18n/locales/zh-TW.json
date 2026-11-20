@@ -220,7 +220,9 @@
     "live_error_model": "Nimi 語音識別尚未就緒。請檢查 App Access 和 AI 設定。",
     "live_error_storage": "無法儲存轉錄，目前文字仍可複製。",
     "live_error_backpressure": "音訊傳輸無法跟上，聽寫已停止。",
-    "live_error_timeout": "停止後等待最終結果逾時。已儲存的文字會保留。"
+    "live_error_timeout": "停止後等待最終結果逾時。已儲存的文字會保留。",
+    "home_description": "上傳錄音或錄製音訊，再檢查並匯出轉錄文字。",
+    "remote_input_language_scope": "用於此裝置目前 App 的檔案、錄音和新聽寫工作階段。進行中的工作階段保持開始時的語種；PC 快捷鍵設定獨立。"
   },
   "engineRuntime": {
     "ready": "準備好",
@@ -2588,7 +2590,22 @@
     "referenceControls": "參考聲音不支援表情標籤或語氣指令。生成前請移除表情標籤；原文會保留供編輯。",
     "referenceUrl": "公開音訊網址",
     "referenceUrlHint": "匯入公開音訊網址，用於試聽和複製聲音。匯入不會呼叫 AI。編輯或降噪後將使用修改後的檔案，不再使用原網址。本機檔案不會被公開上傳。",
-    "referencePreview": "下載試聽副本"
+    "referencePreview": "下載試聽副本",
+    "web_workspace": "請保持電腦上的 VoiceStudio 執行，並在 Home → 整合中允許此來源。瀏覽器會編輯該電腦的聲音、專案和工作，檔案下載到目前裝置；瀏覽器草稿保存在目前瀏覽器。",
+    "web_configuration": "AI 使用電腦端 App 已儲存的設定。請在電腦 VoiceStudio 的設定 → Nimi 中修改；網頁登入不會複製或取代該設定。",
+    "web_pc_setting": "請在電腦上的 VoiceStudio 管理這項電腦設定；它不是瀏覽器權限或瀏覽器檔案位置。",
+    "mobile_saving": "正在儲存 {{name}} 到此裝置…",
+    "mobile_saved": "已將 {{name}} 儲存到所選位置。",
+    "mobile_save_canceled": "已取消儲存，PC 原檔案保留。",
+    "mobile_file_picker": "選擇 Android 檔案",
+    "mobile_file_retained": "已保留所選檔案。恢復原 PC 連線並重新開啟原輸入，再明確點擊繼續；不會自動傳送。",
+    "mobile_upload_unconfirmed": "檔案交付請求後連線已結束。請先檢查 PC 結果再重新選擇，不會自動重複操作。",
+    "mobile_continue_upload": "繼續使用所選檔案",
+    "mobile_discard_file": "取消選擇",
+    "mobile_workspace": "請保持 PC 上的 VoiceStudio 執行，並在 Home → 整合中允許此 Android 來源。聲音、專案、工作和 AI 仍在 PC；檔案儲存到此裝置，草稿和轉錄歷史保存在目前 Android App。",
+    "integration_permission_required": "請在 PC Home → 整合中允許此來源存取 VoiceStudio PC 工作區，然後重試。來源登入確認與工作區權限是兩個步驟。",
+    "pc_workspace_unavailable": "請在已連接的 PC 上開啟 VoiceStudio，然後重試。目前 PC 工作區無法使用。",
+    "connection_details": "連線詳情"
   },
   "voiceSelector": {
     "engineDefault": "引擎預設",

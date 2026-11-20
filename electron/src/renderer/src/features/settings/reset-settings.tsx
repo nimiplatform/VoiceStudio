@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -138,18 +139,18 @@ async function clearFrontendState(plan: ReturnType<typeof resetPlan>): Promise<v
       apiFetch('/history', { method: 'DELETE' }),
       apiFetch('/dub/history', { method: 'DELETE' }),
     ]);
-    localStorage.removeItem('omni_transcriptions');
+    workspaceLocalStorage.removeItem('omni_transcriptions');
   }
   if (plan.content) {
     await projectLibrary.clear();
     clearLongformDraftForReset();
     clearDubDraftForReset();
-    localStorage.removeItem('voicestudio.design.v1');
-    localStorage.removeItem('omni_transcriptions');
+    workspaceLocalStorage.removeItem('voicestudio.design.v1');
+    workspaceLocalStorage.removeItem('omni_transcriptions');
   }
   if (plan.setup) forgetSetupProgress();
-  if (plan.prefs) for (const key of UI_PREFERENCE_KEYS) localStorage.removeItem(key);
-  if (plan.settings) for (const key of LOCAL_SETTING_KEYS) localStorage.removeItem(key);
+  if (plan.prefs) for (const key of UI_PREFERENCE_KEYS) workspaceLocalStorage.removeItem(key);
+  if (plan.settings) for (const key of LOCAL_SETTING_KEYS) workspaceLocalStorage.removeItem(key);
 }
 
 export function ResetSettings({

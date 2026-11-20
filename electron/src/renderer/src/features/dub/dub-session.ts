@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import type { DubExportPreferences } from './dub-export';
 import {
   MAX_COOKIE_EXPORT_BYTES,
@@ -188,7 +189,7 @@ class DubAsrModelMissingError extends Error {
 }
 function readDraft() {
   try {
-    return restoreDubDraft(localStorage.getItem(DUB_DRAFT_KEY), initial);
+    return restoreDubDraft(workspaceLocalStorage.getItem(DUB_DRAFT_KEY), initial);
   } catch {
     return initial;
   }
@@ -201,7 +202,7 @@ const persist = () => {
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = null;
   try {
-    localStorage.setItem(
+    workspaceLocalStorage.setItem(
       DUB_DRAFT_KEY,
       JSON.stringify({
         ...dubSession.state,
@@ -225,7 +226,7 @@ export function clearDubDraftForReset(): void {
   persistenceSuspended = true;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = null;
-  localStorage.removeItem(DUB_DRAFT_KEY);
+  workspaceLocalStorage.removeItem(DUB_DRAFT_KEY);
 }
 let previousDraft = dubSession.state;
 const unsubscribeDraft = dubSession.subscribe(() => {

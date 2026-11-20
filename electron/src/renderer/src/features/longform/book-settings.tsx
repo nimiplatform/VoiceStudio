@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImagePlusIcon, TrashIcon, PlusIcon } from 'lucide-react';
@@ -77,7 +78,7 @@ export function BookSettings({
             />
           </label>
         ))}
-        <input
+        <WorkspaceFileInput workspaceKey={`book/cover/${draft.projectId || "new"}`} disabled={disabled}
           ref={input}
           type="file"
           className="hidden"

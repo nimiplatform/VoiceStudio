@@ -1,3 +1,6 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { isAndroidWorkspace, isWebWorkspace } from '@/lib/web-connection';
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { SecondarySidebar } from '@/components/workspace-sidebar';
 import SearchableSelect from '../../../../../../frontend/src/components/SearchableSelect';
 import { LANGUAGES } from '@/lib/languages';
@@ -176,7 +179,7 @@ export function TranscriptionsPage() {
     try {
       const next = loadTranscriptions().map((entry) => entry.id === selected.id
         ? { ...entry, refined_text: correction.trim() } : entry);
-      localStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
+      workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
       window.dispatchEvent(new CustomEvent(TRANSCRIPTION_EVENT));
       setEntries(next);
       setCorrection(null);
@@ -193,7 +196,7 @@ export function TranscriptionsPage() {
   const remove = (id: number) => {
     try {
       const next = loadTranscriptions().filter((entry) => entry.id !== id);
-      localStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
+      workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(next));
       setEntries(next);
       if (selectedId === id) setSelectedId(null);
     } catch {
@@ -203,7 +206,7 @@ export function TranscriptionsPage() {
   const clearAll = () => {
     if (busy || capturing) return;
     try {
-      localStorage.setItem(TRANSCRIPTIONS_KEY, '[]');
+      workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, '[]');
       setEntries([]);
       setSelectedId(null);
       setConfirmClear(false);
@@ -242,6 +245,7 @@ export function TranscriptionsPage() {
           variant="library"
           className="flex flex-col"
           meta={entries.length}
+          defaultCollapsed={isAndroidWorkspace() && window.matchMedia('(max-width: 767px)').matches}
         >
           {entries.length === 0 ? (
             <div className="grid min-h-32 flex-1 place-items-center px-4 text-center text-muted-foreground">
@@ -351,7 +355,7 @@ export function TranscriptionsPage() {
                   options={LANGUAGES.map(language => ({ value: language, label: language === 'Auto' ? t('clone.auto') : language }))}
                   disabled={busy || capturing} ariaLabel={t('transcriptions.input_language')} menuPortal />
               </div>
-              <input
+              <WorkspaceFileInput workspaceKey="transcriptions/audio" disabled={busy || capturing || !fileReadiness.data?.ready}
                 ref={input}
                 type="file"
                 accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm"
@@ -452,7 +456,7 @@ export function TranscriptionsPage() {
               )}
             </div>
           </div>
-          <p className="mx-auto w-full max-w-4xl px-6 py-2 text-xs text-muted-foreground">{t('transcriptions.input_language_scope')}</p>
+          <p className="mx-auto w-full max-w-4xl px-6 py-2 text-xs text-muted-foreground">{t(isWebWorkspace ? 'transcriptions.remote_input_language_scope' : 'transcriptions.input_language_scope')}</p>
           {!dictationReadiness.data?.ready && !dictationReadiness.isPending && (
             <DictationSetup onReady={() => void dictationReadiness.refetch()} />
           )}

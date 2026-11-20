@@ -1,3 +1,4 @@
+import { isWebWorkspace, readWebWorkspace } from '@/lib/web-connection';
 import { SparklesIcon } from 'lucide-react';
 import { getNimiClient } from '@/lib/nimi-client';
 import { useRef, useState } from 'react';
@@ -22,7 +23,7 @@ export function useLlmSkills() {
   return useQuery({
     queryKey: ['llm-skills'],
     queryFn: async () => {
-      const snapshot = await getNimiClient().aiConfig.get();
+      const snapshot = await (isWebWorkspace ? readWebWorkspace().then(value => value.configuration) : getNimiClient().aiConfig.get());
       const ready = snapshot.effectiveSelections.some((item) => item.capabilityContract === 'text.generate' && item.state === 'ready');
       return { skills: agentFitSkillIds.map((id) => ({ id, name_key: id, description_key: id,
         enabled: true, provider_override: null, provider_display_name: 'Nimi', ready })) };

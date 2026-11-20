@@ -1,3 +1,4 @@
+import { isWebWorkspace, readWebWorkspace } from '@/lib/web-connection';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
@@ -14,6 +15,7 @@ export function NimiSettings() {
     setLoading(true);
     setError(null);
     try {
+      if (isWebWorkspace) { setSnapshot((await readWebWorkspace()).configuration); return; }
       const client = getNimiClient();
       const status = await client.auth.status();
       if (!status.sessionBound) throw new Error(status.reasonCode);
@@ -24,6 +26,7 @@ export function NimiSettings() {
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  if (isWebWorkspace) return <section className="space-y-4 p-4"><h2>{t('nimi.configuration')}</h2><p>{t('nimi.web_configuration')}</p>{error && <p role="alert">{error}</p>}<ul>{snapshot?.effectiveSelections.map(item => <li key={item.capabilityContract}>{item.capabilityContract}: {item.state}</li>)}</ul><button onClick={() => void refresh()}>{t('common.retry')}</button></section>;
   return <ModelConfigAIConfigSurface
     context={{ owner: 'app-ai-config', appId: NIMI_APP_ID }}
     capabilityContracts={NIMI_CAPABILITIES}

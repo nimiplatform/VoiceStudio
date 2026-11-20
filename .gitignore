@@ -188,3 +188,12 @@ backend/assets/samples/demo/dubbing/*.src.wav
 /.nimi/local/
 /dist-electron/
 /dist-electron-package/
+/dist-web/
+
+/dist-mobile/
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/local.properties
+/android/capacitor-cordova-android-plugins/
+/android/app/src/main/assets/

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VoiceStudio</string>
+    <string name="title_activity_main">VoiceStudio</string>
+    <string name="package_name">ai.nimi.apps.voicestudio.dev</string>
+    <string name="custom_url_scheme">ai.nimi.apps.voicestudio.dev</string>
+</resources>

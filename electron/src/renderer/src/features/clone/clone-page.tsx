@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { EditProfile } from './edit-profile';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import { VoiceSetup } from './voice-setup';
@@ -82,7 +83,7 @@ export function ClonePage() {
     setCloneSetting('text', t('demo.clone_prompt'));
     setShowDemoCoachmark(true);
     try {
-      localStorage.setItem(DEMO_PROMPTED_KEY, '1');
+      workspaceLocalStorage.setItem(DEMO_PROMPTED_KEY, '1');
     } catch {
       // The current session still receives guidance when storage is unavailable.
     }
@@ -338,7 +339,7 @@ export function ClonePage() {
 
 function demoWasPrompted(): boolean {
   try {
-    return localStorage.getItem(DEMO_PROMPTED_KEY) === '1';
+    return workspaceLocalStorage.getItem(DEMO_PROMPTED_KEY) === '1';
   } catch {
     return false;
   }

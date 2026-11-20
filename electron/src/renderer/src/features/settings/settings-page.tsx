@@ -1,3 +1,4 @@
+import { isWebWorkspace } from '@/lib/web-connection';
 import { SupportSettings } from './support-settings';
 import { UpdateSettings } from './update-settings';
 import { StorageSettings } from './storage-settings';
@@ -286,8 +287,8 @@ export function SettingsPage() {
   );
 
   return (
-    <div className="flex h-full min-h-0">
-      <aside className="flex w-[clamp(11rem,20vw,17rem)] shrink-0 flex-col border-r border-sidebar-border/50 bg-sidebar text-sidebar-foreground shadow-[inset_-1px_0_0_color-mix(in_oklab,var(--foreground)_2%,transparent)]">
+    <div data-slot="settings-layout" className="flex h-full min-h-0">
+      <aside data-slot="settings-sidebar" className="flex w-[clamp(11rem,20vw,17rem)] shrink-0 flex-col border-r border-sidebar-border/50 bg-sidebar text-sidebar-foreground shadow-[inset_-1px_0_0_color-mix(in_oklab,var(--foreground)_2%,transparent)]">
         <header
           className={cn(
             'workspace-titlebar flex h-12 shrink-0 items-center gap-2.5 border-b border-sidebar-border/45 bg-background/25 px-3.5 backdrop-blur-xl',
@@ -543,7 +544,7 @@ export function SettingsPage() {
             (isMedia ? 'media' : isLogs ? 'logs' : isModels ? (modelFamily ?? 'models') : section)
           }
         >
-          {extra ? (
+          {isWebWorkspace && (isMedia || isLogs || ['/settings/permissions','/settings/storage'].includes(pathname)) ? (<p className="p-4">{t('nimi.web_pc_setting')}</p>) : extra ? (
             <extra.Component />
           ) : isMedia ? (
             <MediaTools />

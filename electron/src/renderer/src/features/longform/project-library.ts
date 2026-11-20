@@ -1,3 +1,4 @@
+import { workspaceStorageKey } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import {
   createIndexedDbLongformStore,
   type LongformDurableStore,
@@ -89,5 +90,5 @@ export function createProjectLibrary(store: LongformDurableStore) {
   };
 }
 export const projectLibrary = createProjectLibrary(
-  createIndexedDbLongformStore(undefined, 'voicestudio.electron.longform.projects'),
+  createIndexedDbLongformStore(undefined, workspaceStorageKey('voicestudio.electron.longform.projects')),
 );

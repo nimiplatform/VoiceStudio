@@ -1,3 +1,5 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
 import { Link } from '@tanstack/react-router';
 import SearchableSelect from '../../../../../../frontend/src/components/SearchableSelect';
 import { RecordingInputs } from '@/components/recording-inputs';
@@ -81,7 +83,7 @@ function UploadZone() {
 
   return (
     <div>
-      <input
+      <WorkspaceFileInput workspaceKey="clone/reference"
         ref={inputRef}
         id={id}
         type="file"
@@ -283,7 +285,9 @@ export function SaveProfileForm({
   const instruct = useCloneSetting('instruct');
   const language = useCloneSetting('language');
   const create = useCreateCloneProfile();
-  const [image, setImage] = useState<File>();
+  const profileDraftKey = `clone/profile/${historyId || sourceUri || `${file?.name}:${file?.size}:${file?.lastModified}`}`;
+  const [image, setImage] = useRemoteUiDraft<File | undefined>(profileDraftKey + '/image', undefined);
+  const [draftName, setDraftName] = useRemoteUiDraft(profileDraftKey + '/name', '');
   const [imageUrl, setImageUrl] = useState<string>();
   useEffect(() => {
     if (!image) {
@@ -298,7 +302,7 @@ export function SaveProfileForm({
   const errorId = useId();
 
   const form = useForm({
-    defaultValues: { name: '' },
+    defaultValues: { name: draftName },
     onSubmit: async ({ value }) => {
       if (transcribing || create.isPending) return;
       try {
@@ -369,7 +373,7 @@ export function SaveProfileForm({
                     id={nameId}
                     autoFocus
                     value={field.state.value}
-                    onChange={(event) => field.handleChange(event.target.value)}
+                    onChange={(event) => { field.handleChange(event.target.value); setDraftName(event.target.value); }}
                     onBlur={field.handleBlur}
                     placeholder={`${t('clone.profile_name')}…`}
                     aria-label={t('clone.profile_name')}
@@ -392,7 +396,7 @@ export function SaveProfileForm({
         </form.Field>
         <Label className="cursor-pointer self-start text-sm text-muted-foreground hover:text-foreground">
           {t('profileIdentity.upload_image')}
-          <input
+          <WorkspaceFileInput workspaceKey={profileDraftKey + '/image'}
             type="file"
             className="sr-only"
             accept="image/png,image/jpeg,image/webp"
@@ -538,7 +542,7 @@ export function ReferencePanel({
   const profiles = useProfiles();
   const selectedProfileId = useCloneSetting('selectedProfileId');
   const [mode, setMode] = useState<'upload' | 'record' | 'url'>('upload');
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useRemoteUiDraft('clone/saving', false);
 
   const profile =
     !setup && selectedProfileId

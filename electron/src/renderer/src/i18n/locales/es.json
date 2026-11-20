@@ -222,7 +222,9 @@
     "live_error_model": "El reconocimiento de voz de Nimi no está listo. Revisa App Access y la configuración de IA.",
     "live_error_storage": "No se pudo guardar la transcripción. El texto actual aún se puede copiar.",
     "live_error_backpressure": "La transmisión de audio no pudo mantener el ritmo. El dictado se detuvo.",
-    "live_error_timeout": "Se agotó la espera del resultado final tras detener. El texto guardado se conserva."
+    "live_error_timeout": "Se agotó la espera del resultado final tras detener. El texto guardado se conserva.",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "engineRuntime": {
     "ready": "Listo",
@@ -2590,7 +2592,22 @@
     "referenceControls": "Las voces de referencia no admiten etiquetas expresivas ni indicaciones de estilo. Quita las etiquetas antes de generar; el texto se conserva para editarlo.",
     "referenceUrl": "URL de audio pública",
     "referenceUrlHint": "Importa una URL pública para escuchar y clonar la voz. La importación no ejecuta IA. Al editar o reducir el ruido se usa el archivo modificado en lugar de la URL. Los archivos locales nunca se publican.",
-    "referencePreview": "Descargar copia para escuchar"
+    "referencePreview": "Descargar copia para escuchar",
+    "web_workspace": "Mantén VoiceStudio abierto en el PC y permite esta fuente en Home → Integraciones. Este navegador edita las voces, los proyectos y las tareas de ese PC; los archivos se descargan aquí. Los borradores del navegador permanecen aquí.",
+    "web_configuration": "La IA usa la configuración guardada de la aplicación del PC. Cámbiala en VoiceStudio del PC, en Ajustes → Nimi. Iniciar sesión en la web no la copia ni la reemplaza.",
+    "web_pc_setting": "Gestiona este ajuste del PC en VoiceStudio en el PC. No es un permiso ni una ubicación de archivos del navegador.",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   },
   "voiceSelector": {
     "engineDefault": "Valor predeterminado del motor",

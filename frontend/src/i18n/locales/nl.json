@@ -1560,7 +1560,9 @@
     "live_error_model": "Nimi-spraakherkenning is niet gereed. Controleer App Access en de AI-configuratie.",
     "live_error_storage": "Het transcript kon niet worden opgeslagen. De huidige tekst kan nog worden gekopieerd.",
     "live_error_backpressure": "De audio-overdracht kon niet volgen. Het dicteren is gestopt.",
-    "live_error_timeout": "De wachttijd voor het eindresultaat na stoppen is verstreken. Opgeslagen tekst blijft behouden."
+    "live_error_timeout": "De wachttijd voor het eindresultaat na stoppen is verstreken. Opgeslagen tekst blijft behouden.",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "setup": {
     "welcome": "Welkom",
@@ -2851,6 +2853,21 @@
     "referenceControls": "Referentiestemmen ondersteunen geen expressietags of stijlinstructies. Verwijder de tags vóór het genereren; de tekst blijft bewerkbaar.",
     "referenceUrl": "Openbare audio-URL",
     "referenceUrlHint": "Importeer een openbare audio-URL om te beluisteren en stemmen te klonen. Importeren voert geen AI uit. Na bewerken of ruisonderdrukking wordt het gewijzigde bestand gebruikt in plaats van de URL. Lokale bestanden worden nooit gepubliceerd.",
-    "referencePreview": "Voorbeeldkopie downloaden"
+    "referencePreview": "Voorbeeldkopie downloaden",
+    "web_workspace": "Houd VoiceStudio open op de pc en sta deze bron toe via Home → Integraties. Deze browser bewerkt de stemmen, projecten en taken op die pc; bestanden worden hier gedownload. Concepten blijven in deze browser.",
+    "web_configuration": "AI gebruikt de opgeslagen configuratie van de pc-app. Wijzig deze in VoiceStudio op de pc via Instellingen → Nimi. Aanmelden op het web kopieert of vervangt deze niet.",
+    "web_pc_setting": "Beheer deze pc-instelling in VoiceStudio op de pc. Dit is geen browsermachtiging of bestandslocatie van de browser.",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   }
 }

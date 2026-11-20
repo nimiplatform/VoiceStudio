@@ -1,4 +1,5 @@
 import { getBridge } from '@/components/bridge';
+import { isWebWorkspace, isAndroidWorkspace, webBusinessCall } from './web-connection';
 import { apiJson } from '@/lib/api/client';
 import { queryClient } from '@/lib/query';
 
@@ -20,6 +21,17 @@ function exportMode(filename: string): 'audio' | 'video' | 'file' {
  */
 export async function saveExport(url: string, suggestedName: string) {
   const bridge = getBridge();
+  if (isWebWorkspace) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`VoiceStudio export failed (${response.status})`);
+    const blob = await response.blob();
+    if (isAndroidWorkspace()) { const saved = await webBusinessCall<{ canceled: boolean }>('client.download', { blob, name: suggestedName }); return { ...saved, path: null }; }
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = objectUrl; link.download = suggestedName; link.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    // Browser download handoff is not proof that a file was saved; no native path or export-success record is invented.
+    return { canceled: false, path: null };
+  }
   if (!bridge) return null;
   const saved = await bridge.files.saveAudio({ url, suggestedName });
   if (!saved.canceled && saved.path) {

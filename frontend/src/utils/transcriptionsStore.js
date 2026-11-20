@@ -1,3 +1,4 @@
+import { workspaceLocalStorage, workspaceStorageKey } from './browserWorkspaceStorage.ts';
 /**
  * Single source of truth for the dictation-history localStorage store (#23).
  * Relocates the key/event consts + the reader that were duplicated across
@@ -14,7 +15,7 @@ export const TRANSCRIPTION_EVENT = 'omni:transcription-added';
  */
 export function loadTranscriptions() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(TRANSCRIPTIONS_KEY) || '[]');
+    const parsed = JSON.parse(workspaceLocalStorage.getItem(TRANSCRIPTIONS_KEY) || '[]');
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -36,7 +37,7 @@ export function addTranscription(entry) {
       : {}),
   };
   const list = [newEntry, ...loadTranscriptions()].slice(0, 200);
-  localStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(list));
+  workspaceLocalStorage.setItem(TRANSCRIPTIONS_KEY, JSON.stringify(list));
   window.dispatchEvent(new CustomEvent(TRANSCRIPTION_EVENT, { detail: newEntry }));
   return newEntry;
 }
@@ -45,7 +46,7 @@ export function addTranscription(entry) {
 export function subscribeTranscriptions(listener) {
   const refresh = () => listener(loadTranscriptions());
   const storage = (event) => {
-    if (event.key === TRANSCRIPTIONS_KEY) refresh();
+    if (event.key === workspaceStorageKey(TRANSCRIPTIONS_KEY)) refresh();
   };
   window.addEventListener(TRANSCRIPTION_EVENT, refresh);
   window.addEventListener('storage', storage);

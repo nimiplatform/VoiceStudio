@@ -1,3 +1,6 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { Menu } from '@base-ui/react/menu';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { SecondarySidebar } from '@/components/workspace-sidebar';
@@ -210,11 +213,11 @@ export function DubPage() {
   const [segmentScrollMargin, setSegmentScrollMargin] = useState(0);
   const target = session.target;
   const setTarget = setDubTarget;
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useRemoteUiDraft('dub/url', '');
   const [dragging, setDragging] = useState(false);
-  const [cookieFile, setCookieFile] = useState<File>();
+  const [cookieFile, setCookieFile] = useRemoteUiDraft<File | undefined>('dub/cookies', undefined);
   const [cookieError, setCookieError] = useState(false);
-  const [fetchSubs, setFetchSubs] = useState(false);
+  const [fetchSubs, setFetchSubs] = useRemoteUiDraft('dub/fetch-subs', false);
   const [preview, setPreview] = useState('original');
   const [segmentPreview, setSegmentPreview] = useState<{
     id: string;
@@ -222,7 +225,7 @@ export function DubPage() {
   } | null>(null);
   const [previewingSegmentId, setPreviewingSegmentId] = useState<string | null>(null);
   const [qcRunning, setQcRunning] = useState(false);
-  const [pasteTranslationOpen, setPasteTranslationOpen] = useState(false);
+  const [pasteTranslationOpen, setPasteTranslationOpen] = useRemoteUiDraft('dub/paste-open', false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [glossaryCount, setGlossaryCount] = useState(0);
   const [installingArgosPacks, setInstallingArgosPacks] = useState(false);
@@ -231,7 +234,7 @@ export function DubPage() {
 
   const [livePreviewEnabled, setLivePreviewEnabled] = useState(() => {
     try {
-      return localStorage.getItem(LIVE_PREVIEW_KEY) === '1';
+      return workspaceLocalStorage.getItem(LIVE_PREVIEW_KEY) === '1';
     } catch {
       return false;
     }
@@ -245,7 +248,7 @@ export function DubPage() {
   } | null>(null);
   const [demoDismissed, setDemoDismissed] = useState(() => {
     try {
-      return localStorage.getItem('omnivoice.dubbingDemoDismissed') === '1';
+      return workspaceLocalStorage.getItem('omnivoice.dubbingDemoDismissed') === '1';
     } catch {
       return false;
     }
@@ -776,7 +779,7 @@ export function DubPage() {
               </span>
               {t('dub.upload_transcribe')}
             </h2>
-            <input
+            <WorkspaceFileInput workspaceKey={`dub/source/${session.jobId || "new"}`} disabled={busy || Boolean(session.recovery)}
               ref={input}
               type="file"
               accept="audio/*,video/*,.mkv,.mov,.mp4,.wav,.mp3"
@@ -835,7 +838,7 @@ export function DubPage() {
                         />
                       </div>
                       <p className="text-xs text-muted-foreground">{t('dub.youtube_auth')}</p>
-                      <Input
+                      <WorkspaceFileInput workspaceKey="dub/cookies" renderInput={Input}
                         type="file"
                         accept=".txt,text/plain"
                         aria-label={t('dub.youtube_cookie_file')}
@@ -919,7 +922,7 @@ export function DubPage() {
               />
               <p className="text-xs text-muted-foreground">{t('segment.speaker_title_custom')}</p>
             </details>
-            <input
+            <WorkspaceFileInput workspaceKey={`dub/subtitles/${session.jobId || "new"}`} disabled={busy || Boolean(session.recovery)}
               ref={subtitles}
               type="file"
               accept=".srt,application/x-subrip"
@@ -1484,7 +1487,7 @@ export function DubPage() {
                           onDismiss={() => {
                             setDemoDismissed(true);
                             try {
-                              localStorage.setItem('omnivoice.dubbingDemoDismissed', '1');
+                              workspaceLocalStorage.setItem('omnivoice.dubbingDemoDismissed', '1');
                             } catch {
                               // The demo still dismisses for this session when storage is unavailable.
                             }
@@ -1536,7 +1539,7 @@ export function DubPage() {
                         setLivePreviewEnabled(next);
                         setSegmentPreview(null);
                         try {
-                          localStorage.setItem(LIVE_PREVIEW_KEY, next ? '1' : '0');
+                          workspaceLocalStorage.setItem(LIVE_PREVIEW_KEY, next ? '1' : '0');
                         } catch {
                           // The toggle still applies for this session.
                         }
@@ -1781,6 +1784,8 @@ export function DubPage() {
               )}
               {pasteTranslationOpen && code && session.segments.length > 0 && (
                 <PasteTranslation
+                  key={session.jobId + ':' + code}
+                  fileContext={session.jobId + ':' + code}
                   segments={session.segments}
                   disabled={busy || Boolean(session.recovery)}
                   onClose={() => setPasteTranslationOpen(false)}

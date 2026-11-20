@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { useSyncExternalStore } from 'react';
 import type { HistoryItem } from '@/lib/api/types';
 import type { CloneSettings } from './clone-settings';
@@ -26,11 +27,11 @@ type TakeSettings = Omit<CloneSettings, 'autoPlay' | 'showOverrides'>;
 export function rememberTake(id: string | null, settings: CloneSettings) {
   if (!id) return;
   try {
-    const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+    const stored = JSON.parse(workspaceLocalStorage.getItem(key) ?? '{}');
     const records = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
     const { autoPlay: _autoPlay, showOverrides: _showOverrides, ...snapshot } = settings;
     records[id] = snapshot;
-    localStorage.setItem(
+    workspaceLocalStorage.setItem(
       key,
       JSON.stringify(Object.fromEntries(Object.entries(records).slice(-200))),
     );
@@ -46,7 +47,7 @@ export function takeSettings(item: HistoryItem): Partial<TakeSettings> {
     selectedProfileId: item.profile_id,
   };
   try {
-    const raw = JSON.parse(localStorage.getItem(key) ?? '{}')?.[item.id];
+    const raw = JSON.parse(workspaceLocalStorage.getItem(key) ?? '{}')?.[item.id];
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
     const safe: Record<string, unknown> = {};
     for (const name of ['steps', 'cfg', 'speed', 'tShift', 'posTemp', 'classTemp', 'layerPenalty'])

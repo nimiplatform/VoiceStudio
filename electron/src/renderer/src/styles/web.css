@@ -1,0 +1,31 @@
+.voicestudio-web-shell { height: 100dvh; display: flex; flex-direction: column; padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); padding-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px)); padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); padding-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px)); }
+.voicestudio-web-shell > header { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.6rem 1rem; border-bottom:1px solid var(--border); }
+.voicestudio-web-content { flex:1; min-height:0; display:flex; flex-direction:column; }
+.voicestudio-web-content iframe { width:100%; flex:1; min-height:0; border:0; }
+.voicestudio-web-notice { padding:.5rem 1rem; font-size:.8rem; color:var(--muted-foreground); border-bottom:1px solid var(--border); }
+.voicestudio-web-error { display:flex; justify-content:space-between; gap:1rem; padding:.5rem 1rem; }
+.voicestudio-web-error details { overflow-wrap:anywhere; }
+.voicestudio-web-error button { text-decoration:underline; }
+.voicestudio-web-workspace { min-width:0; }
+.voicestudio-file-selection { padding:.75rem 1rem; overflow-wrap:anywhere; border-bottom:1px solid var(--border); max-height:35dvh; overflow-y:auto; }
+.voicestudio-file-selection > div { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.5rem; }
+@media (max-width: 767px) {
+  .voicestudio-web-shell > header { min-height: 3rem; padding: .4rem .75rem; }
+  .voicestudio-web-notice { padding: .4rem .75rem; font-size: .75rem; line-height: 1.4; max-height: 5rem; overflow-y: auto; }
+  .voicestudio-web-workspace [data-slot="main-sidebar"][data-overlay="true"] { position: fixed; inset: 0 auto 0 0; z-index: 50; width: min(88vw, 22rem) !important; box-shadow: 0 0 3rem #0008; }
+  .voicestudio-web-workspace [data-slot="compact-main-sidebar"] { width: 3rem; }
+  .voicestudio-web-workspace [data-slot="compact-main-sidebar"] a,
+  .voicestudio-web-workspace [data-slot="compact-main-sidebar"] button,
+  .voicestudio-web-workspace [data-slot="secondary-sidebar-header"] button { min-height: 2.75rem; min-width: 2.75rem; }
+  .voicestudio-web-workspace .native-controls-right { padding-right: .75rem; }
+  .voicestudio-web-workspace .workspace-titlebar { -webkit-app-region: no-drag; flex-wrap: wrap; height: auto; min-height: 3rem; }
+  .voicestudio-web-workspace input, .voicestudio-web-workspace textarea { font-size: 16px; }
+  .voicestudio-web-workspace [data-slot="secondary-sidebar"][data-collapsed="true"] { width: 100%; min-height: 3rem; max-height: 3rem; }
+  .voicestudio-web-workspace [data-slot="secondary-sidebar"][data-collapsed="true"] { flex-direction: row; }
+  .voicestudio-web-workspace [data-slot="secondary-sidebar"][data-collapsed="true"] > button { flex-direction: row; margin: 0; min-height: 2.75rem; }
+  .voicestudio-web-workspace [data-slot="secondary-sidebar"][data-collapsed="true"] > button span { writing-mode: horizontal-tb; }
+  .voicestudio-web-workspace [data-slot="secondary-sidebar"][data-collapsed="true"] [data-slot="secondary-sidebar-header"] { justify-content: flex-start; }
+  .voicestudio-web-workspace [data-slot="settings-layout"] { flex-direction: column; }
+  .voicestudio-web-workspace [data-slot="settings-sidebar"] { width: 100%; max-height: 34%; border-right: 0; border-bottom: 1px solid var(--border); }
+  .voicestudio-web-workspace [data-slot="settings-layout"] > section { min-height: 0; }
+}

@@ -1,3 +1,4 @@
+import { isWebWorkspace } from '@/lib/web-connection';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDownIcon, DownloadIcon, LoaderCircleIcon } from 'lucide-react';
@@ -77,7 +78,7 @@ export function DubExportPanel({ session, disabled }: { session: DubSession; dis
       });
       const url = apiPath(request.path);
       const bridge = getBridge();
-      if (bridge) await saveExport(url, request.name);
+      if (bridge || isWebWorkspace) await saveExport(url, request.name);
       else {
         const response = await fetch(url);
         if (!response.ok) throw new Error('Export failed');

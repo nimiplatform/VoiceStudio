@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { Store } from '@tanstack/store';
 import { useStore } from '@tanstack/react-store';
 import { debounce } from '@tanstack/react-pacer';
@@ -84,7 +85,7 @@ function readStorage(): string | null {
   try {
     return typeof localStorage === 'undefined'
       ? null
-      : localStorage.getItem(CLONE_SETTINGS_STORAGE_KEY);
+      : workspaceLocalStorage.getItem(CLONE_SETTINGS_STORAGE_KEY);
   } catch {
     return null;
   }
@@ -93,7 +94,7 @@ function readStorage(): string | null {
 function writeStorage(settings: CloneSettings): void {
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(CLONE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      workspaceLocalStorage.setItem(CLONE_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     }
   } catch {
     // Quota / privacy mode — the in-memory store is still authoritative.

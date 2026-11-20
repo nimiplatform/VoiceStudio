@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { WandSparklesIcon } from 'lucide-react';
 import { SecondarySidebar } from '@/components/workspace-sidebar';
 import { WorkspaceHeader } from '@/components/app-shell/workspace-header';
@@ -94,7 +95,7 @@ export function DesignPage() {
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem(STORAGE, JSON.stringify(draft));
+        workspaceLocalStorage.setItem(STORAGE, JSON.stringify(draft));
       } catch {
         /* Keep the in-memory draft. */
       }

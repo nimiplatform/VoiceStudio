@@ -1,3 +1,5 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { isWebWorkspace } from '@/lib/web-connection';
 import { ProfileAvatar } from '@/components/profile-avatar';
 import {
   BookOpenTextIcon,
@@ -142,7 +144,7 @@ export function LongformPage({ mode }: { mode: Mode }) {
     try {
       const url = apiPath('/audio/' + encodeURIComponent(draft.output));
       const bridge = getBridge();
-      if (bridge) await saveExport(url, draft.output.split('/').pop() || 'audiobook.m4b');
+      if (bridge || isWebWorkspace) await saveExport(url, draft.output.split('/').pop() || 'audiobook.m4b');
       else {
         const link = document.createElement('a');
         link.href = url;
@@ -316,7 +318,7 @@ export function LongformPage({ mode }: { mode: Mode }) {
               <label className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                 <ImportIcon />
                 {t('audiobook.import')}
-                <input
+                <WorkspaceFileInput workspaceKey={`longform/import/${mode}/${draft.projectId || "new"}`}
                   aria-label={t('audiobook.import')}
                   type="file"
                   accept={mode === 'stories' ? '.txt,.md,.srt,.epub,.pdf' : '.txt,.md,.epub,.pdf'}

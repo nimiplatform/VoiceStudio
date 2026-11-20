@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import {
   AudioLinesIcon,
   ChevronRightIcon,
@@ -63,7 +64,7 @@ export function GalleryPage() {
         ? current.filter((value) => value !== id)
         : [...current, id];
       try {
-        localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+        workspaceLocalStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
       } catch {
         /* In-memory fallback. */
       }
@@ -149,7 +150,7 @@ export function GalleryPage() {
         /* Legacy attributes use defaults. */
       }
       const draft = readDraft();
-      localStorage.setItem(
+      workspaceLocalStorage.setItem(
         STORAGE,
         JSON.stringify({
           ...draft,

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { getBridge } from './bridge';
+import { isWebWorkspace } from '@/lib/web-connection';
 import { Button } from './ui/button';
 import { saveExport } from '@/lib/export-history';
 
@@ -20,7 +21,7 @@ export function SaveAudioButton({
   const bridge = getBridge();
 
   const save = async () => {
-    if (!url || !bridge) return;
+    if (!url || (!bridge && !isWebWorkspace)) return;
     setSaving(true);
     try {
       const saved = await saveExport(url, suggestedName);
@@ -31,7 +32,7 @@ export function SaveAudioButton({
           action: {
             label: t('clone.reveal'),
             onClick: () =>
-              void bridge.files.revealPath(path).catch((error) => {
+              void bridge?.files.revealPath(path).catch((error) => {
                 const message = error instanceof Error ? error.message : String(error);
                 toast.error(t('clone.download_failed', { message }));
               }),
@@ -51,7 +52,7 @@ export function SaveAudioButton({
       variant="ghost"
       size="sm"
       onClick={() => void save()}
-      disabled={disabled || saving || !url || !bridge}
+      disabled={disabled || saving || !url || (!bridge && !isWebWorkspace)}
     >
       <DownloadIcon />
       {t('clone.download')}

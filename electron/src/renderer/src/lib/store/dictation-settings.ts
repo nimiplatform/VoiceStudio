@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { useSyncExternalStore } from 'react';
 import { LANGUAGES } from '@/lib/languages';
 
@@ -15,7 +16,7 @@ function read(): { aecEnabled: boolean; inputLanguage: string } {
   const defaults = { aecEnabled: false, inputLanguage: 'Auto' };
   if (typeof localStorage === 'undefined') return defaults;
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    const saved = JSON.parse(workspaceLocalStorage.getItem(STORAGE_KEY) || '{}');
     return { aecEnabled: saved?.aecEnabled === true,
       inputLanguage: typeof saved?.inputLanguage === 'string' && LANGUAGES.includes(saved.inputLanguage)
         ? saved.inputLanguage : 'Auto' };
@@ -32,7 +33,7 @@ function update(patch: Partial<ReturnType<typeof read>>): void {
   if (typeof localStorage !== 'undefined') {
     // Read the shared record before writing so another window's latest choice
     // is preserved even before its storage event reaches this window.
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...read(), ...patch }));
+    workspaceLocalStorage.setItem(STORAGE_KEY, JSON.stringify({ ...read(), ...patch }));
   }
   listeners.forEach((listener) => listener());
 }

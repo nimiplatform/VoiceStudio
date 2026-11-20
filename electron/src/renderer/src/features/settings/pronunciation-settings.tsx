@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -373,7 +374,7 @@ export function PronunciationSettings() {
           <UploadIcon />
           {t('pronunciation.import')}
         </Button>
-        <input
+        <WorkspaceFileInput workspaceKey="pronunciation/import" disabled={busy}
           ref={fileInput}
           hidden
           type="file"

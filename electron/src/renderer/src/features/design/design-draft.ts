@@ -1,3 +1,4 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import type { HistoryItem, Profile } from '@/lib/api/types';
 import {
   instructToVdStates,
@@ -32,7 +33,7 @@ export function editDesignAttributes(draft: DesignDraft, attrs: Record<string, s
 
 export function readDraft(): DesignDraft {
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE) || '{}');
+    const value = JSON.parse(workspaceLocalStorage.getItem(STORAGE) || '{}');
     return {
       text: typeof value.text === 'string' ? value.text : '',
       description: typeof value.description === 'string' ? value.description : '',
@@ -53,7 +54,7 @@ export function readDraft(): DesignDraft {
 
 export function writeDraft(draft: DesignDraft) {
   try {
-    localStorage.setItem(STORAGE, JSON.stringify(draft));
+    workspaceLocalStorage.setItem(STORAGE, JSON.stringify(draft));
   } catch {
     /* The mounted workspace can still receive the in-memory draft. */
   }

@@ -1,6 +1,8 @@
+import { isAndroidWorkspace, webBusinessCall } from './web-connection';
 import { getBridge } from '@/components/bridge';
 
 export async function saveLocalFile(blob: Blob, suggestedName: string) {
+  if (isAndroidWorkspace()) return webBusinessCall<{ canceled: boolean; path?: string }>('client.download', { blob, name: suggestedName });
   const bridge = getBridge();
   if (bridge) {
     return bridge.files.saveData({

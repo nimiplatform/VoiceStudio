@@ -1560,7 +1560,9 @@
     "live_error_model": "Nimiの音声認識は準備できていません。App AccessとAI設定を確認してください。",
     "live_error_storage": "文字起こしを保存できませんでした。現在のテキストはコピーできます。",
     "live_error_backpressure": "音声の送信が追いつかず、音声入力を停止しました。",
-    "live_error_timeout": "停止後の最終結果の待機がタイムアウトしました。保存済みのテキストは保持されます。"
+    "live_error_timeout": "停止後の最終結果の待機がタイムアウトしました。保存済みのテキストは保持されます。",
+    "home_description": "Upload a recording or record audio, then review and export the transcription.",
+    "remote_input_language_scope": "Used for files, recordings and new dictation sessions in this App on this device. Active sessions keep their starting language; PC shortcut settings are separate."
   },
   "setup": {
     "welcome": "ようこそ",
@@ -2851,6 +2853,21 @@
     "referenceControls": "参照音声は表情タグや話し方の指示に対応していません。生成前に表情タグを削除してください。元のテキストは編集用に保持されます。",
     "referenceUrl": "公開音声URL",
     "referenceUrlHint": "公開音声URLを読み込み、試聴や声のクローンに使用します。読み込みではAIを実行しません。編集やノイズ除去後はURLではなく編集済みファイルを使用します。ローカルファイルは公開しません。",
-    "referencePreview": "試聴用コピーをダウンロード"
+    "referencePreview": "試聴用コピーをダウンロード",
+    "web_workspace": "PC で VoiceStudio を開いたままにし、Home → 連携でこの接続元を許可してください。このブラウザーは PC の音声、プロジェクト、ジョブを編集し、ファイルを現在の端末にダウンロードします。下書きはこのブラウザーに保存されます。",
+    "web_configuration": "AI は PC アプリに保存された設定を使います。変更は PC の VoiceStudio の設定 → Nimi で行ってください。Web ログインでこの設定がコピー・置換されることはありません。",
+    "web_pc_setting": "この PC 設定は PC の VoiceStudio で管理してください。ブラウザーの権限やファイルの保存先ではありません。",
+    "mobile_saving": "Saving {{name}} to this device…",
+    "mobile_saved": "Saved {{name}} to the selected destination.",
+    "mobile_save_canceled": "File saving was canceled. The original remains on the PC.",
+    "mobile_file_picker": "Choose a file on Android",
+    "mobile_file_retained": "Your file is retained. Reconnect the original PC and reopen the original input, then continue explicitly. Nothing is sent automatically.",
+    "mobile_upload_unconfirmed": "The connection ended after delivery was requested. Check the PC result before choosing the file again; it will not be replayed automatically.",
+    "mobile_continue_upload": "Continue with selected file",
+    "mobile_discard_file": "Discard selection",
+    "mobile_workspace": "Keep VoiceStudio open on your PC and allow this Android source in Home → Integrations. Voices, projects, Jobs and AI stay on that PC. Files save to this device; drafts and transcription history stay in this Android App.",
+    "integration_permission_required": "In PC Home → Integrations, allow this source to access the VoiceStudio PC workspace, then retry. The source sign-in approval is a separate step.",
+    "pc_workspace_unavailable": "Open VoiceStudio on the connected PC, then retry. This PC workspace is currently unavailable.",
+    "connection_details": "Connection details"
   }
 }

@@ -111,7 +111,7 @@ export function HomePage() {
     {
       to: '/transcriptions',
       label: t('nav.transcribe'),
-      description: t('demo.dictation_lede'),
+      description: t('transcriptions.home_description'),
       Icon: MicIcon,
     },
     {

@@ -1,3 +1,6 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
+import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
+import { isWebWorkspace } from '@/lib/web-connection';
 import {
   ActivityIcon,
   AlertCircleIcon,
@@ -49,10 +52,10 @@ export function BatchPage() {
   );
   const input = useRef<HTMLInputElement>(null);
   const uploading = useRef(false);
-  const [files, setFiles] = useState<File[]>([]);
-  const [langs, setLangs] = useState(['Spanish']);
-  const [voice, setVoice] = useState('');
-  const [preserve, setPreserve] = useState(true);
+  const [files, setFiles] = useRemoteUiDraft<File[]>('batch/files', []);
+  const [langs, setLangs] = useRemoteUiDraft('batch/languages', ['Spanish']);
+  const [voice, setVoice] = useRemoteUiDraft('batch/voice', '');
+  const [preserve, setPreserve] = useRemoteUiDraft('batch/preserve', true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState('active');
@@ -157,7 +160,7 @@ export function BatchPage() {
     );
     try {
       const bridge = getBridge();
-      if (bridge) await saveExport(url, job.filename.replace(/\.[^.]+$/, '') + '_' + lang + '.mp4');
+      if (bridge || isWebWorkspace) await saveExport(url, job.filename.replace(/\.[^.]+$/, '') + '_' + lang + '.mp4');
       else {
         const link = document.createElement('a');
         link.href = url;
@@ -181,7 +184,7 @@ export function BatchPage() {
           variant="controls"
           className="space-y-3"
         >
-          <input
+          <WorkspaceFileInput workspaceKey="batch/media" disabled={busy}
             ref={input}
             type="file"
             accept="video/*,.mkv,.mov,.webm"

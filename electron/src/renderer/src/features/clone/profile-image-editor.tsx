@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
@@ -44,7 +45,7 @@ export function ProfileImageEditor({ profile }: { profile: Profile }) {
           <p className="truncate text-sm font-medium">{profile.name}</p>
           <Label className="mt-1 cursor-pointer text-xs text-muted-foreground hover:text-foreground">
             {busy ? t('preferences.loading') : t('profileIdentity.upload_image')}
-            <input
+            <WorkspaceFileInput workspaceKey={`profile/image/${profile.id}`}
               type="file"
               className="sr-only"
               accept="image/png,image/jpeg,image/webp"

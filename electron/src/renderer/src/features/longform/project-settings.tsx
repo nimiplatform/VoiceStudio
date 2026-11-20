@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -118,7 +119,7 @@ export function ProjectSettings({
         </Button>
         <label className="inline-flex cursor-pointer items-center gap-1 text-xs">
           <UploadIcon className="size-3.5" />{t('audiobook.import')}
-          <input type="file" accept=".json" aria-label={t('stories.projects') + ' ' + t('audiobook.import')}
+          <WorkspaceFileInput workspaceKey={`project/import/${draft.projectId || "new"}`} type="file" accept=".json" aria-label={t('stories.projects') + ' ' + t('audiobook.import')}
             className="sr-only" disabled={locked} onChange={(event) => {
               const file = event.target.files?.[0]; event.target.value = ''; if (file) void importProject(file);
             }} />

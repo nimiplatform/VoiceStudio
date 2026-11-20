@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { useConversion, setConversion } from './conversion-state';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -111,7 +112,7 @@ export function ConvertVoice() {
       </div>
       <section className="space-y-3" aria-label={t('convert.source_kicker')}>
         <h3 className="text-sm font-medium">{t('convert.source_kicker')}</h3>
-        <input
+        <WorkspaceFileInput workspaceKey="convert/source"
           ref={input}
           type="file"
           accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.webm"

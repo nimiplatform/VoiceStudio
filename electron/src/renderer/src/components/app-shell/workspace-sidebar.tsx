@@ -11,6 +11,7 @@ import { VoicesSidebar } from '@/features/clone/voices-sidebar';
 import { WorkspaceNavigation } from './workspace-menu';
 import { StatusBar } from './status-bar';
 import { useState, useSyncExternalStore } from 'react';
+import { isWebWorkspace } from '@/lib/web-connection';
 
 const SECONDARY_ROUTES = new Set([
   '/stories',
@@ -60,13 +61,17 @@ export function WorkspaceSidebar() {
   const { libraryOpen, libraryTab } = useWorkspace();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const compactViewport = useCompactViewport();
+  const narrowRemoteViewport = useSyncExternalStore((notify) => {
+    const query = window.matchMedia('(max-width: 767px)'); query.addEventListener('change', notify);
+    return () => query.removeEventListener('change', notify);
+  }, () => isWebWorkspace && window.matchMedia('(max-width: 767px)').matches, () => false);
   const compactContext = `${pathname}:${compactViewport}`;
   const [expandedContext, setExpandedContext] = useState<string | null>(null);
   const forceExpanded = expandedContext === compactContext;
   const ownsVoiceLibrary = routeOwnsVoiceLibrary(pathname);
   const compact =
     !libraryOpen ||
-    ((ownsVoiceLibrary || (compactViewport && routeHasSecondarySidebar(pathname))) &&
+    ((narrowRemoteViewport || ownsVoiceLibrary || (compactViewport && routeHasSecondarySidebar(pathname))) &&
       !forceExpanded);
   const secondaryWorkspace = routeHasSecondarySidebar(pathname);
   const setLibraryOpen = (libraryOpen: boolean) => setWorkspace({ libraryOpen });
@@ -81,6 +86,7 @@ export function WorkspaceSidebar() {
   });
   return (
     <>
+      {narrowRemoteViewport && !compact && <button type="button" className="fixed inset-0 z-40 bg-black/50" aria-label={t('common.close')} onClick={() => {setExpandedContext(null);setLibraryOpen(false);}} />}
       {compact && (
         <aside
           aria-label={t('clone.saved_profiles')}
@@ -121,6 +127,9 @@ export function WorkspaceSidebar() {
       {libraryOpen && !compact && (
         <aside
           ref={sidebarResize.host}
+          data-slot="main-sidebar"
+          data-overlay={narrowRemoteViewport || undefined}
+          onKeyDown={(event) => {if(narrowRemoteViewport && event.key === 'Escape'){setExpandedContext(null);setLibraryOpen(false);}}}
           style={{ width: sidebarResize.width }}
           aria-label={t('clone.saved_profiles')}
           className="brand-sidebar relative isolate grid h-full min-h-0 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-r border-border/50 bg-sidebar"

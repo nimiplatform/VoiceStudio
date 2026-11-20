@@ -1,9 +1,10 @@
+import { workspaceLocalStorage } from '../../../../../../frontend/src/utils/browserWorkspaceStorage';
 import { apiJson } from '@/lib/api/client';
 import type { ArchetypePage } from '../../../../../../frontend/src/api/archetypes-types';
 export const FAVORITES_KEY = 'voicestudio.gallery.favorites.v1';
 export function readFavorites(): string[] {
   try {
-    const value = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+    const value = JSON.parse(workspaceLocalStorage.getItem(FAVORITES_KEY) || '[]');
     return Array.isArray(value)
       ? [...new Set(value.filter((id): id is string => typeof id === 'string'))]
       : [];

@@ -1,3 +1,4 @@
+import { WorkspaceFileInput } from '@/components/workspace-file-input';
 import { importScript, SCRIPT_ACCEPT } from '@/lib/import-script';
 import {
   AlignLeftIcon,
@@ -105,7 +106,7 @@ export function ScriptPanel({
             {t('clone.text_label')}
           </SectionLabel>
           <div className="flex items-center gap-1">
-            <input
+            <WorkspaceFileInput workspaceKey="clone/script"
               ref={importRef}
               type="file"
               className="sr-only"

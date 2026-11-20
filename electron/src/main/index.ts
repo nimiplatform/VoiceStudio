@@ -1,4 +1,5 @@
 import { installWatchFolders } from './watch-folders';
+import { WebBusinessProvider } from './web-business';
 import { installNativeCapture } from './native-capture';
 import { isTrustedRenderer } from './trusted-renderer';
 import { dirname, join } from 'node:path';
@@ -62,6 +63,7 @@ installMainProcessErrorHandlers(mainErrors);
 let mainWindow: BrowserWindow | null = null;
 let closeWatch: (() => void) | null = null;
 let supervisor: BackendSupervisor | null = null;
+let webBusiness: WebBusinessProvider | null = null;
 let quitting = false;
 let tray: Tray | null = null;
 let closeCapture: (() => void) | null = null;
@@ -98,6 +100,8 @@ async function flushRendererPersistence(): Promise<void> {
 }
 
 async function tearDownNativeResources(): Promise<void> {
+  const remoteTeardown = webBusiness?.close() ?? Promise.resolve();
+  webBusiness = null;
   closeWatch?.();
   closeWatch = null;
   closeCapture?.();
@@ -106,7 +110,7 @@ async function tearDownNativeResources(): Promise<void> {
   tray = null;
   const proxyTeardown = closeDevProxy?.() ?? Promise.resolve();
   closeDevProxy = null;
-  await Promise.allSettled([supervisor?.shutdown() ?? Promise.resolve(), proxyTeardown]);
+  await Promise.allSettled([remoteTeardown, supervisor?.shutdown() ?? Promise.resolve(), proxyTeardown]);
 }
 
 function beginOrderlyQuit(flushPersistence = true): Promise<void> {
@@ -247,8 +251,18 @@ if (process.env.VOICESTUDIO_ALLOW_MULTIPLE_INSTANCES !== '1' && !app.requestSing
 
       let jobs: NimiJobs | undefined;
       const nimi = registerNimiHost(supervisedRenderer || APP_ORIGIN + '/index.html',
-        () => { jobs?.invalidate(); supervisor?.cancelTasks(); },
-        services => { jobs = new NimiJobs(services); });
+        () => { jobs?.invalidate(); supervisor?.cancelTasks(); const previous = webBusiness; webBusiness = null; void previous?.close(); },
+        services => {
+          jobs = new NimiJobs(services);
+          if (supervisor) {
+            const previous = webBusiness;
+            webBusiness = new WebBusinessProvider(services, supervisor, join(app.getPath('temp'), 'voicestudio-web-' + randomUUID()), error => {
+              const failure = error as { message?: string; reasonCode?: string; reasonMetadata?: Readonly<Record<string, string>> };
+              mainErrors.record({ operation: 'VoiceStudio workspace registration/poll', message: failure.message, reasonCode: failure.reasonCode, reasonMetadata: failure.reasonMetadata }, 'unhandledRejection');
+            });
+            void previous?.close();
+          }
+        });
       jobs ??= new NimiJobs(nimi.services);
       const backend = new BackendSupervisor({ run: async (operation, input, signal) => {
         await nimi.prepareSession(signal);

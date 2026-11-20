@@ -1,3 +1,4 @@
+import { isWebWorkspace, readWebWorkspace } from '@/lib/web-connection';
 import { useBackendStatus } from '@/hooks/use-backend-status';
 import { getNimiClient } from '@/lib/nimi-client';
 import { ChevronRightIcon, LanguagesIcon } from 'lucide-react';
@@ -33,7 +34,7 @@ export function useTranslationEngines() {
     enabled: status.stage === 'ready',
     queryKey: ['translation-engines'],
     queryFn: async () => {
-      const snapshot = await getNimiClient().aiConfig.get();
+      const snapshot = await (isWebWorkspace ? readWebWorkspace().then(value => value.configuration) : getNimiClient().aiConfig.get());
       const selection = snapshot.effectiveSelections.find((item) => item.capabilityContract === 'text.generate');
       const ready = selection?.state === 'ready';
       return { active: 'nimi', sandboxed: true, engines: [{ id: 'nimi', display_name: 'Nimi',

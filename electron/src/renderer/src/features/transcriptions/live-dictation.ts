@@ -12,7 +12,7 @@ import {
 } from '../../../../../../frontend/src/utils/captureProtocol';
 import type { TranscriptEntry } from '../../../../../../frontend/src/utils/transcriptionsStore';
 import { apiJson } from '@/lib/api/client';
-import { backendWebSocketUrl } from '@/lib/api/websocket';
+import { backendWebSocketUrl, createBackendSocket, type BusinessSocket } from '@/lib/api/websocket';
 import { beginAppActivity } from '@/lib/app-activity';
 import { getAecEnabled, getDictationInputLanguage } from '@/lib/store/dictation-settings';
 import { scrubText } from '../../../../../../frontend/src/utils/scrub';
@@ -42,7 +42,7 @@ export class LiveDictation {
   private generation = 0;
   private request: AbortController | null = null;
   private stream: MediaStream | null = null;
-  private socket: WebSocket | null = null;
+  private socket: BusinessSocket | null = null;
   private stopGraph: (() => Promise<void>) | null = null;
   private unsubscribeFarEnd: (() => void) | null = null;
   private deadline: ReturnType<typeof setTimeout> | null = null;
@@ -114,7 +114,7 @@ export class LiveDictation {
       url.searchParams.set('language', inputLanguage === 'Auto' ? '' : inputLanguage);
       const aecEnabled = getAecEnabled();
       if (aecEnabled) url.searchParams.set('aec', '1');
-      const socket = new WebSocket(url);
+      const socket = createBackendSocket(url);
       this.socket = socket;
       socket.onmessage = (event) => {
         if (!current()) return;
