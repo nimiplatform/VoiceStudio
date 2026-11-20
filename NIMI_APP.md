@@ -4,17 +4,19 @@ Create speech and voices, transcribe recordings, dub video and prepare audiobook
 
 ## Start working
 
-Open VoiceStudio from Nimi Home and keep Nimi running. Choose the audio task, configure its Nimi resources and provide the required text, recording or video. Voice creation and conversion may require reference audio; use material you have permission to use.
+Open VoiceStudio from Nimi Home and keep Nimi running. Choose the audio task, configure its Nimi resources in **Settings → Models** and provide the required text, recording or video. Voice creation and conversion may require reference audio; use material you have permission to use. Voice cloning, story/audiobook narration and dubbing synthesis require a matching Nimi **Voice Create** and **Audio Synthesize** model family; mismatched model families fail with `ai-voice-target-model-mismatch`.
 
 Preview the result before exporting. Check names, pronunciation, transcription text and timing yourself. Model and service support varies by task; an available model is not a promise that every voice control or format is supported.
 
 ## Use the browser
 
-Keep VoiceStudio open on your PC. Open its configured HTTPS Web entry, sign in through Nimi and connect to your primary Runtime. Confirm the source in PC Home, then allow the VoiceStudio PC workspace in **Home → Integrations**. This permission lets the browser read the PC library; write permission also lets it edit those voices, projects and Jobs and run their audio workflows.
+Keep VoiceStudio open on your PC. Open its configured HTTPS Web entry (`https://voicestudio.nimi.xyz` once admitted in Nimi Apps, or an approved local HTTPS test origin), sign in through Nimi and connect to your primary Runtime. Confirm the source in PC Home, then allow the VoiceStudio PC workspace (`voicestudio.workspace.v2`) in **Home → Integrations**. This permission lets the browser read the PC library; write permission also lets it edit those voices, projects and Jobs and run their audio workflows.
 
-The browser uses the PC App's saved AI choices. Change them in **VoiceStudio on the PC → Settings → Nimi**. Browser sign-in does not copy or replace them. Imported and generated business files remain in the PC workspace; downloads go to the device running the browser. Browser drafts and transcript history remain in this browser and are kept separate for each account and PC. They do not automatically appear in the native App.
+Browser access requires a VoiceStudio PC build that provides `voicestudio.workspace.v2` (`integration.provide` and `integration.consume`). The earlier Windows Catalog **0.5.9** release only declared `runtime.consume` and cannot serve the browser companion until a newer PC release is installed.
 
-Leave the PC App running while processing or reading results. After a disconnect, inspect the existing Job or result before deciding to start new work; reconnecting does not repeat a generation. Browser transfers currently support up to 512 MiB per request or result. Native global shortcuts, PC file locations, system permissions and media-tool installation stay in the PC App. Microphone capture and downloads use this browser's permissions. A download starting is not confirmation that the browser has saved it.
+The browser uses the PC App's saved AI choices. Change them in **VoiceStudio on the PC → Settings → Models**. Browser sign-in does not copy or replace them. Imported and generated business files remain in the PC workspace; downloads go to the device running the browser. Browser drafts and transcript history remain in this browser and are kept separate for each account and PC. They do not automatically appear in the native App.
+
+Leave the PC App running while processing or reading results. After a disconnect, inspect the existing Job or result before deciding to start new work; reconnecting does not repeat a generation. Browser transfers currently support up to 512 MiB per request or result. Native global shortcuts, PC file locations, system permissions, automatic diagnostic reporting and media-tool installation stay in the PC App. Microphone capture and downloads use this browser's permissions. A download starting is not confirmation that the browser has saved it.
 
 ## Android test build
 

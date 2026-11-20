@@ -138,7 +138,7 @@ export function HomePage() {
     {
       to: '/transcriptions',
       label: t('nav.transcribe'),
-      description: t('transcriptions.home_description'),
+      description: t('homeUi.transcribe'),
     },
     {
       to: '/workflows',

@@ -56,7 +56,8 @@ _TOKEN_PATTERNS = (
 # clients, so a crash-logged request URL must not carry it into a bundle.
 _URL_SECRET_NAMES = frozenset((
     "access_token", "access-token", "accesstoken", "api_key", "api-key", "apikey",
-    "auth_token", "auth-token", "authtoken", "token", "secret", "password", "passwd", "pwd", "pin",
+    "auth_token", "auth-token", "authtoken", "worker_token", "worker-token", "workertoken",
+    "ws_ticket", "ws-ticket", "wsticket", "token", "secret", "password", "passwd", "pwd", "pin",
 ))
 _URL_SECRET_NAME = "(?:" + "|".join(sorted(_URL_SECRET_NAMES)) + ")"
 _URL_SECRET_RE = re.compile(

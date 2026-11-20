@@ -174,15 +174,21 @@ export class NimiJobs {
         const selected = configuration.effectiveSelections.find((item) => item.capabilityContract === 'voice.create');
         const resource = selected?.resource;
         const capabilities = resource?.oneofKind === 'local' ? resource.local.referenceAudioInput
-          : resource?.oneofKind === 'cloud' ? resource.cloud.target.referenceAudioInput : undefined;
-        if (!capabilities) throw new Error('The selected voice configuration does not describe its reference-audio inputs. Review Nimi AI settings.');
-        if (input.reference.uri ? !capabilities.supportsUri : !capabilities.supportsBytes)
-          throw new Error(input.reference.uri ? 'This voice configuration does not accept audio URLs.' : 'This voice configuration requires a public audio URL. Choose a URL reference or a configuration that accepts files.');
-        if (capabilities.mimeTypes.length && !capabilities.mimeTypes.includes(input.reference.mimeType))
-          throw new Error(`This voice configuration does not accept ${input.reference.mimeType}.`);
-        if (capabilities.textMode === 'unsupported') referenceText = '';
-        if (capabilities.textMode === 'required' && !referenceText.trim())
-          throw new Error('This voice configuration requires the reference transcript.');
+          : resource?.oneofKind === 'cloud' ? resource.cloud.target?.referenceAudioInput : undefined;
+        const localAudioSupported = resource?.oneofKind === 'local' &&
+          (resource.local.configuredFeatures.includes('input.audio') ||
+            resource.local.implementationSupportedFeatures.includes('input.audio'));
+        if (capabilities) {
+          if (input.reference.uri ? !capabilities.supportsUri : !capabilities.supportsBytes)
+            throw new Error(input.reference.uri ? 'This voice configuration does not accept audio URLs.' : 'This voice configuration requires a public audio URL. Choose a URL reference or a configuration that accepts files.');
+          if (capabilities.mimeTypes.length && !capabilities.mimeTypes.includes(input.reference.mimeType))
+            throw new Error(`This voice configuration does not accept ${input.reference.mimeType}.`);
+          if (capabilities.textMode === 'unsupported') referenceText = '';
+          if (capabilities.textMode === 'required' && !referenceText.trim())
+            throw new Error('This voice configuration requires the reference transcript.');
+        } else if (!localAudioSupported || input.reference.uri) {
+          throw new Error('The selected voice configuration does not describe its reference-audio inputs. Review Nimi AI settings.');
+        }
       }
       const key = createHash('sha256').update(JSON.stringify({ reference: input.reference, instruction: input.instruction,
         language: input.language, selections: configuration.effectiveSelections })).digest('hex');

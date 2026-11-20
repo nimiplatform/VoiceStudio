@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
 }));
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/unused-port-test' } }));
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
+vi.mock('node:child_process', () => ({
+  spawn: mocks.spawn,
+  execFile: vi.fn((...args: unknown[]) => {
+    const cb = args.at(-1);
+    if (typeof cb === 'function') cb(new Error('unavailable'), '', '');
+    return {} as never;
+  }),
+}));
 vi.mock('node:net', () => ({
   createServer: () => {
     const server = Object.assign(new EventEmitter(), {

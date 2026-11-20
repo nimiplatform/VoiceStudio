@@ -16,7 +16,10 @@ vi.mock('sonner', () => ({ toast: { success: mocks.success, error: mocks.error }
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
+}));
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: { ready: true }, refetch: vi.fn() }),
 }));

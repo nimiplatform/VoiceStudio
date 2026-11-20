@@ -30,7 +30,7 @@ export function ConvertVoice() {
   const { t } = useTranslation();
   const profiles = useProfiles();
   const engines = useEngines();
-  const canClone = engines.activeTtsReady && engines.activeTts?.supports_cloning !== false;
+  const canClone = engines.activeTtsReady && engines.activeTts?.supports_cloning === true;
   // Keep my delivery (#3421) runs on any installed engine that converts speech
   // to speech, not only the active one.
   const canKeepDelivery = (engines.data?.tts?.backends ?? []).some(

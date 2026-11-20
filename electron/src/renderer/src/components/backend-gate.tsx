@@ -93,7 +93,6 @@ export function BackendGate({ children, repairDock }: BackendGateProps) {
   const latestActivity = installing ? status.logTail.at(-1) : undefined;
   const progress = status.setupProgress;
   const downloadedBytes = progress?.downloadedBytes ?? 0;
-  const remainingBytes = Math.max(0, (progress?.totalBytes ?? 0) - downloadedBytes);
   const downloadsComplete = Boolean(
     progress?.downloadsComplete || progress?.preparedPackages || progress?.installedPackages,
   );
@@ -258,14 +257,9 @@ export function BackendGate({ children, repairDock }: BackendGateProps) {
                         />
                       </div>
                       {!downloadsComplete ? (
-                        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums text-muted-foreground sm:grid-cols-4">
+                        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums text-muted-foreground sm:grid-cols-3">
                           <span>
                             {formatBytes(downloadedBytes)} / ~{formatBytes(progress.totalBytes)}
-                          </span>
-                          <span>
-                            {t('bootstrap.remaining_amount', {
-                              amount: formatBytes(remainingBytes),
-                            })}
                           </span>
                           <span>
                             {transferLive && progress.bytesPerSecond
@@ -318,6 +312,7 @@ export function BackendGate({ children, repairDock }: BackendGateProps) {
                 <label className="space-y-1 text-left text-xs text-muted-foreground">
                   <span>{t('settings.language')}</span>
                   <Select
+                    items={Object.fromEntries(APP_LANGUAGES.map(({ code, label }) => [code, label]))}
                     value={i18n.resolvedLanguage || i18n.language}
                     onValueChange={(value) => void setAppLanguage(value as AppLocale)}
                   >
@@ -339,6 +334,18 @@ export function BackendGate({ children, repairDock }: BackendGateProps) {
                 <label className="space-y-1 text-left text-xs text-muted-foreground">
                   <span>{t('firstrun.region_label')}</span>
                   <Select
+                    items={Object.fromEntries(
+                      (['auto', 'global', 'china', 'russia', 'restricted'] as const).map(
+                        (region) => [
+                          region,
+                          t(
+                            region === 'auto'
+                              ? 'bootstrap.auto_detect'
+                              : `bootstrap.region_${region}`,
+                          ),
+                        ],
+                      ),
+                    )}
                     value={status.runtimeRegion || 'auto'}
                     disabled={choosingRegion || restarting}
                     onValueChange={async (value) => {
@@ -484,7 +491,7 @@ export function BackendGate({ children, repairDock }: BackendGateProps) {
                   className={cn('size-3.5 transition-transform', logOpen && 'rotate-180')}
                   aria-hidden="true"
                 />
-                {logOpen ? t('backend.hide_log') : t('backend.show_log')}
+                {t('backend.show_log')}
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <pre

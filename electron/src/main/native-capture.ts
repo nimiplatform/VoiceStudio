@@ -12,7 +12,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { join } from 'node:path';
-import { backendRoot } from './backend';
+import { backendRoot } from './business-backend';
 import { APP_ORIGIN } from './protocol';
 import { assertTrustedMainFrame } from './trusted-ipc';
 import { DictationOutputClient } from './dictation-output';

@@ -1,6 +1,7 @@
 import schema from '../../../../../config/diagnostics.json';
 import { getBridge } from '@/components/bridge';
 import { apiJson } from '@/lib/api/client';
+import { isWebWorkspace } from '@/lib/web-connection';
 
 type DiagnosticBridge = NonNullable<Window['voicestudio']['diagnostics']>;
 export type DiagnosticState = Awaited<ReturnType<DiagnosticBridge['getStatus']>>;
@@ -117,6 +118,19 @@ function stateFrom(value: unknown): DiagnosticState {
 
 /** A failed or stale consent read cannot authorize diagnostic collection. */
 export function refreshDiagnosticState(): Promise<boolean> {
+  if (isWebWorkspace) {
+    publish({
+      status: {
+        enabled: false,
+        opted_in: false,
+        available: false,
+        prompted: false,
+      } as DiagnosticState,
+      loading: false,
+      error: false,
+    });
+    return Promise.resolve(false);
+  }
   if (current.saving) return Promise.resolve(false);
   if (reading) return reading;
   const started = revision;

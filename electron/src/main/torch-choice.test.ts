@@ -123,12 +123,10 @@ describe('rememberTorchVariant (#3804)', () => {
 describe('wiring (#3804)', () => {
   const source = (name: string) => readFile(join(import.meta.dirname, name), 'utf8');
 
-  it('loads the saved choice before the supervisor can resolve the variant', async () => {
+  it('uses the Nimi business backend supervisor in index.ts without local Torch setup', async () => {
     const index = await source('index.ts');
-    expect(index.indexOf('applySavedTorchVariant()')).toBeGreaterThan(-1);
-    expect(index.indexOf('applySavedTorchVariant()')).toBeLessThan(
-      index.indexOf('new BackendSupervisor()'),
-    );
+    expect(index).toContain("from './business-backend'");
+    expect(index.indexOf('applySavedTorchVariant()')).toBe(-1);
   });
 
   it('saves the choice only on the path that found a ready runtime', async () => {

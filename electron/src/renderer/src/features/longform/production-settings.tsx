@@ -28,7 +28,6 @@ export function ProductionSettings({
       <label className="flex items-center justify-between gap-2 text-xs">
         {t('clone.postprocess')}
         <Switch
-          aria-label={t('clone.postprocess')}
           disabled={disabled}
           checked={value.postprocess ?? true}
           onCheckedChange={(postprocess) => onChange({ ...value, postprocess })}
@@ -40,7 +39,6 @@ export function ProductionSettings({
       >
         {t('audiobook.vary_repeats')}
         <Switch
-          aria-label={t('audiobook.vary_repeats')}
           disabled={disabled}
           checked={value.varyRepeats}
           onCheckedChange={(varyRepeats) => onChange({ ...value, varyRepeats })}

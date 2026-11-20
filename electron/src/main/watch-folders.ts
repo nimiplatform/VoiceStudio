@@ -1,6 +1,6 @@
 import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
-import { backendRoot } from './backend';
+import { backendRoot } from './business-backend';
 import { DictationOutputClient } from './dictation-output';
 import { assertTrustedMainFrame } from './trusted-ipc';
 import type { WatchSelection, WatchUpload } from '../preload/index.d';

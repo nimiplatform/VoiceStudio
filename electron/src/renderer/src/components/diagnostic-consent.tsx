@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { getBridge } from './bridge';
+import { isWebWorkspace } from '@/lib/web-connection';
 import { Button } from './ui/button';
 import { Switch } from './ui/switch';
 import { SettingsRow } from '@/features/settings/settings-layout';
@@ -127,6 +128,8 @@ export function DiagnosticPrivacySetting() {
 export function DiagnosticRuntime() {
   useDiagnostics();
   // Source/web startup can precede the settings API; main IPC can also become ready later.
-  useVisibleInterval(() => void refreshDiagnosticState(), 5000);
+  useVisibleInterval(() => {
+    if (!isWebWorkspace) void refreshDiagnosticState();
+  }, 5000);
   return null;
 }

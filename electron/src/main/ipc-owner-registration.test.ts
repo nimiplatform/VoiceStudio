@@ -50,7 +50,7 @@ vi.mock('electron', () => ({
   net: { fetch: vi.fn(async () => new Response('fixture audio')) },
   systemPreferences: {},
 }));
-vi.mock('./backend', () => ({ backendRoot: () => '/fixture/backend' }));
+vi.mock('./business-backend', () => ({ backendRoot: () => '/fixture/backend' }));
 vi.mock('./site-browser', () => ({ registerSiteBrowser: vi.fn() }));
 vi.mock('./replace-file', () => ({ replaceFile: native.write }));
 vi.mock('./security-scoped-files', () => ({

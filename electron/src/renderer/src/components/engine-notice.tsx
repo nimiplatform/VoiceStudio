@@ -67,6 +67,7 @@ export function EngineSetupStatus({ id }: { setup: EngineSetup; id?: string }) {
 }
 
 export function SetUpLink({
+  family = 'tts',
   className,
 }: {
   family?: 'tts' | 'asr' | 'dictation' | 'translation' | 'diarisation' | 'llm';
@@ -75,7 +76,8 @@ export function SetUpLink({
   const { t } = useTranslation();
   return (
     <Link
-      to="/settings/models"
+      to="/settings/models/$family"
+      params={{ family }}
       className={cn(buttonVariants({ size: 'sm' }), 'shrink-0', className)}
     >
       <WrenchIcon />

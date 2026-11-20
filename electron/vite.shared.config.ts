@@ -12,7 +12,7 @@ export default defineConfig({
   },
   resolve: {
     alias: [{ find: /^@\//, replacement: `${shared}/` }],
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'i18next', 'react-i18next'],
   },
   test: {
     environment: 'jsdom',

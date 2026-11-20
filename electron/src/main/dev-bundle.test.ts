@@ -58,8 +58,8 @@ describe('built-app launches (bun run start / preview)', () => {
       /electron-vite\s+(dev|preview)\b/.test(command),
     );
     expect(direct).toEqual([]);
-    expect(scripts.start).toBe('node scripts/dev.mjs preview');
-    expect(scripts.preview).toBe('node scripts/dev.mjs preview');
+    expect(scripts.start).toBe('pnpm --dir .. run dev');
+    expect(scripts.preview).toBe('pnpm --dir .. run dev');
   });
 
   it('previews the built app with a resolved binary and without watching', () => {

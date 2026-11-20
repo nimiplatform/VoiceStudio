@@ -64,6 +64,27 @@ describe('Nimi business artifact custody', () => {
     await expect(host.run('synthesize', { text: 'No upload.', reference: { base64: 'AQ==', mimeType: 'audio/wav', text: '' } }, signal)).rejects.toThrow('public audio URL');
     expect(submit).not.toHaveBeenCalled();
   });
+
+  it('accepts local reference-audio bytes when configuredFeatures declares input.audio without referenceAudioInput', async () => {
+    const submit = vi.fn(async (spec) => ({ job: { jobId: spec.type } }));
+    const get = vi.fn(async (id) => id === 'voice-create'
+      ? { job: { status: 'completed' }, voiceReference: { voiceAssetId: 'local-voice' }, asset: { status: 'active' } }
+      : { job: { jobId: 'synth-job', status: 'completed', artifacts: [{ artifactId: 'audio', mimeType: 'audio/wav' }] } });
+    const services = {
+      aiConfig: { get: vi.fn(async () => ({ effectiveSelections: [{ capabilityContract: 'voice.create', resource: {
+        oneofKind: 'local', local: { configuredFeatures: ['input.audio'], implementationSupportedFeatures: ['input.audio'] },
+      } }] })) },
+      ai: { scenarioJobs: { submit, get, cancel: vi.fn() } },
+      storage: { assets: { adoptArtifact: async () => ({ relativePath: 'audio.wav' }),
+        read: async () => ({ body: (async function* () { yield new Uint8Array([1]); })() }), remove: async () => ({}) } },
+    } as unknown as RegisteredNimiElectronAppBridge['services'];
+    const result = await new NimiJobs(services).run('synthesize', {
+      text: 'Hello local reference.',
+      reference: { base64: 'AQ==', mimeType: 'audio/wav', text: 'Reference line.' },
+    }, new AbortController().signal);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ voiceAssetId: 'local-voice' });
+  });
   it('reads and removes the canonical path returned by adoption', async () => {
     const read = vi.fn(async () => ({ body: (async function* () { yield new Uint8Array([1, 2, 3]); })() }));
     const remove = vi.fn(async () => ({ removed: true }));

@@ -25,7 +25,8 @@ export default defineConfig({
               'width=device-width, initial-scale=1.0',
               'width=device-width, initial-scale=1.0, viewport-fit=cover',
             )
-            .replace("connect-src 'self'", "connect-src 'self' https: wss:"),
+            .replace("connect-src 'self'", "connect-src 'self' https: wss:")
+            .replace('frame-src ', "frame-src 'self' "),
       },
     },
   ],

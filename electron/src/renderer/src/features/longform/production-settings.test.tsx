@@ -24,7 +24,7 @@ it('omits local engine sliders while keeping postprocess and repeat controls', (
       <ProductionSettings value={DEFAULT_OVERRIDES} disabled={false} onChange={() => {}} />
     </QueryClientProvider>,
   );
-  expect(screen.getByLabelText(i18n.t('clone.postprocess'))).toBeInTheDocument();
-  expect(screen.getByLabelText(i18n.t('audiobook.vary_repeats'))).toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: i18n.t('clone.postprocess') })).toBeInTheDocument();
+  expect(screen.getByRole('switch', { name: i18n.t('audiobook.vary_repeats') })).toBeInTheDocument();
   expect(screen.queryByLabelText(i18n.t('audiobook.emotion_text'))).not.toBeInTheDocument();
 });

@@ -25,6 +25,9 @@ import './styles/globals.css';
 import './styles/web.css';
 import './i18n';
 
+const RELEASE_BASE =
+  typeof __NIMI_WEB_RELEASE_BASE__ === 'string' ? __NIMI_WEB_RELEASE_BASE__ : '';
+
 function within<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason || new Error('VoiceStudio connection ended'));
@@ -147,7 +150,9 @@ function Workspace({ scope, kind, files, saveFile }: {
           ),
           (value) => value.toString(16).padStart(2, '0'),
         ).join('');
-        await navigator.serviceWorker.register('/voicestudio-worker.js', { scope: '/' });
+        await navigator.serviceWorker.register(`${RELEASE_BASE}/voicestudio-worker.js`, {
+          scope: `${RELEASE_BASE}/`,
+        });
         await navigator.serviceWorker.ready;
         signal.throwIfAborted();
         setTarget(selected);
@@ -208,7 +213,7 @@ function Workspace({ scope, kind, files, saveFile }: {
         <iframe
           ref={frame}
           key={target + ':' + attempt}
-          src="/workspace.html"
+          src={`${RELEASE_BASE}/workspace.html`}
           title="VoiceStudio"
           allow="microphone"
           inert={!available}

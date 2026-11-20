@@ -177,18 +177,9 @@ it('carries the backend error body when a backend download fails (#2616)', async
 });
 
 it.each([CHANNELS.backendSetupDiagnostics, CHANNELS.backendCheckSetupConnection])(
-  'restricts setup diagnostics to the trusted main frame (%s)',
-  async (channel) => {
-    const handler = native.handlers.get(channel)!;
-    expect(() =>
-      handler({ ...event, senderFrame: { url: 'https://example.com' } }, undefined),
-    ).toThrow();
-    const result = await handler(event, undefined);
-    expect(result).toEqual(
-      channel === CHANNELS.backendSetupDiagnostics
-        ? 'sanitized setup log'
-        : { status: 'unavailable' },
-    );
+  'omits local setup diagnostics IPC handlers on the Nimi business backend (%s)',
+  (channel) => {
+    expect(native.handlers.has(channel)).toBe(false);
   },
 );
 

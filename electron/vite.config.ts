@@ -19,6 +19,7 @@ export default defineConfig({
     __BUILD_COMMIT__: JSON.stringify('000000000'),
     __DISTRIBUTION_TARGET__: JSON.stringify('direct'),
     __WEB_DEPLOYMENT__: false,
+    __NIMI_WEB_RELEASE_BASE__: JSON.stringify(''),
   },
   resolve: {
     alias: {
@@ -26,7 +27,7 @@ export default defineConfig({
       '@shared': resolve(import.meta.dirname, 'src/shared'),
       '@vercel/oidc': resolve(import.meta.dirname, 'src/renderer/src/lib/vercel-oidc-browser.ts'),
     },
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'i18next', 'react-i18next'],
   },
   optimizeDeps: { exclude: ['@scalar/api-reference-react'] },
   test: {

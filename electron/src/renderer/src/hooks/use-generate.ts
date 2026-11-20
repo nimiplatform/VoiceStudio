@@ -17,7 +17,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { throttle } from '@tanstack/react-pacer';
 import { toast } from 'sonner';
-import { ApiError, describeError, isAbortError } from '@/lib/api/client';
+import { ApiError, apiJson, describeError, isAbortError } from '@/lib/api/client';
 import { failureTopicOf } from '@shared/utils/failureCatalog';
 import { generateClone, sanitizeInstruct } from '@/lib/api/generate';
 import type {
@@ -325,6 +325,27 @@ function useGenerateController(): UseGenerateClone {
       ),
     [],
   );
+
+  useEffect(() => {
+    if (!isGenerating) return;
+    const controller = new AbortController();
+    const checkModelLoad = async () => {
+      try {
+        const model = await apiJson<{ status?: string; loading?: boolean }>('/model/status', {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted && (model.loading || model.status === 'loading')) {
+          sawModelLoadRef.current = true;
+        }
+      } catch {
+        /* Status is optional; never interrupt the generation request. */
+      }
+    };
+    void checkModelLoad();
+    return () => {
+      controller.abort();
+    };
+  }, [isGenerating]);
 
   useEffect(
     () => () => {

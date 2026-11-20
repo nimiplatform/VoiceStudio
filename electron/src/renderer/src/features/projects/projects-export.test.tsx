@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ api: vi.fn(), save: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/hooks/use-profiles', () => ({ useProfiles: () => ({ data: [] }) }));
+vi.mock('@/hooks/use-profiles', () => ({
+  useProfiles: () => ({ data: [] }),
+  useDeleteProfile: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock('@/hooks/use-history', () => ({ useHistory: () => ({ data: [] }) }));
 vi.mock('../longform/project-library', () => ({ projectLibrary: { list: async () => [] } }));
 vi.mock('../longform/longform-session', () => ({ useLongformSession: () => ({ active: null }) }));

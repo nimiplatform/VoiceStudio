@@ -12,8 +12,8 @@ onStorageKey(STORAGE_KEY, () => {
 
 function read(): { aecEnabled: boolean; inputLanguage: string } {
   const defaults = { aecEnabled: false, inputLanguage: 'Auto' };
-  if (typeof localStorage === 'undefined') return defaults;
   try {
+    if (typeof localStorage === 'undefined') return defaults;
     const saved = JSON.parse(workspaceLocalStorage.getItem(STORAGE_KEY) || '{}');
     return { aecEnabled: saved?.aecEnabled === true,
       inputLanguage: typeof saved?.inputLanguage === 'string' && LANGUAGES.includes(saved.inputLanguage)
@@ -28,10 +28,14 @@ export function getAecEnabled(): boolean {
 }
 
 function update(patch: Partial<ReturnType<typeof read>>): void {
-  if (typeof localStorage !== 'undefined') {
-    // Read the shared record before writing so another window's latest choice
-    // is preserved even before its storage event reaches this window.
-    workspaceLocalStorage.setItem(STORAGE_KEY, JSON.stringify({ ...read(), ...patch }));
+  try {
+    if (typeof localStorage !== 'undefined') {
+      // Read the shared record before writing so another window's latest choice
+      // is preserved even before its storage event reaches this window.
+      workspaceLocalStorage.setItem(STORAGE_KEY, JSON.stringify({ ...read(), ...patch }));
+    }
+  } catch {
+    // Opaque test origins may forbid Storage; notify in-memory subscribers anyway.
   }
   listeners.forEach((listener) => listener());
 }

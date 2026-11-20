@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { getBridge } from './bridge';
-import { isWebWorkspace } from '@/lib/web-connection';
 import { Popover, PopoverContent, PopoverTrigger } from './popover';
 import { Button, buttonVariants } from './ui/button';
 import { saveExport } from '@/lib/export-history';
@@ -28,7 +27,7 @@ export function SaveAudioButton({
   const bridge = getBridge();
 
   const save = async (target = url, name = suggestedName) => {
-    if (!target || (!bridge && !isWebWorkspace)) return;
+    if (!target) return;
     setSaving(true);
     try {
       const saved = await saveExport(target, name);
@@ -56,7 +55,7 @@ export function SaveAudioButton({
     }
   };
 
-  const off = disabled || saving || !url || (!bridge && !isWebWorkspace);
+  const off = disabled || saving || !url;
   const button = (
     <Button
       variant="ghost"

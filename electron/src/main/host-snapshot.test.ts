@@ -90,10 +90,9 @@ it('reports uv missing only when the search completed with no result', async () 
   expect(unchecked.runtime.uvPresent).toBeNull();
 });
 
-it('validates the caller before the host snapshot IPC reads anything', () => {
+it('omits the standalone host snapshot IPC handler on the Nimi business backend', () => {
   const source = readFileSync(join(__dirname, 'ipc.ts'), 'utf8');
-  const handler = source.split('CHANNELS.backendHostSnapshot,')[1]?.split('ipcMain.handle')[0] ?? '';
-  expect(handler).toContain('assertTrustedMainFrame(event, ');
+  expect(source).not.toContain('handle(CHANNELS.backendHostSnapshot');
 });
 
 it('does not let a hung tool search or stat stall the snapshot', async () => {

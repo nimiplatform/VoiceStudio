@@ -17,7 +17,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn() }));
 vi.mock('electron', () => ({ app: { isPackaged: true, getPath: () => '/unused-supervise-test' } }));
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn, spawnSync: mocks.spawnSync }));
+vi.mock('node:child_process', () => ({
+  spawn: mocks.spawn,
+  spawnSync: mocks.spawnSync,
+  execFile: vi.fn((...args: unknown[]) => {
+    const cb = args.at(-1);
+    if (typeof cb === 'function') cb(new Error('unavailable'), '', '');
+    return {} as never;
+  }),
+}));
 // `availableBackendPort` preflights the preferred port; a clean bind means the
 // managed launch keeps 3900.
 vi.mock('node:net', () => ({

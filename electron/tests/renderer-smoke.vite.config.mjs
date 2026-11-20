@@ -34,6 +34,7 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(version),
     __BUILD_COMMIT__: JSON.stringify('000000000'),
     __WEB_DEPLOYMENT__: false,
+    __NIMI_WEB_RELEASE_BASE__: JSON.stringify(''),
   },
   resolve: {
     alias: {

@@ -15,7 +15,7 @@ vi.mock('electron', () => ({
     removeHandler: (key: string) => mocks.handlers.delete(key),
   },
 }));
-vi.mock('./backend', () => ({ backendRoot: () => '/repo' }));
+vi.mock('./business-backend', () => ({ backendRoot: () => '/repo' }));
 vi.mock('./dictation-output', () => ({
   DictationOutputClient: class {
     request = mocks.request;

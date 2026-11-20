@@ -49,7 +49,15 @@ function settleHardwareProbes() {
         : { gpu: 'NVIDIA Test GPU', build: 'cuda' },
     );
 }
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn, spawnSync: vi.fn() }));
+vi.mock('node:child_process', () => ({
+  spawn: mocks.spawn,
+  spawnSync: vi.fn(),
+  execFile: vi.fn((...args: unknown[]) => {
+    const cb = args.at(-1);
+    if (typeof cb === 'function') cb(new Error('unavailable'), '', '');
+    return {} as never;
+  }),
+}));
 vi.mock('node:fs', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs')>();
   return {

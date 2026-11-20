@@ -101,6 +101,7 @@ function SliderRow({ spec, value }: SliderRowProps) {
         </output>
       </div>
       <Slider
+        aria-labelledby={labelId}
         thumbProps={{ 'aria-labelledby': labelId }}
         min={spec.min}
         max={spec.max}

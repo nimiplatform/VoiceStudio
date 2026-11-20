@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { app } from 'electron';
-import { backendRoot } from './backend';
+import { backendRoot } from './business-backend';
 
 export function nativeCleanupHelperPath(): string {
   const name = 'voicestudio-desktop-bridge' + (process.platform === 'win32' ? '.exe' : '');

@@ -10,7 +10,15 @@ import type { BackendStatus } from '../preload/index.d';
 import type { NimiJobs } from './nimi-jobs';
 
 export function backendRoot(): string {
-  return app.isPackaged ? process.resourcesPath : resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  if (app.isPackaged) return process.resourcesPath;
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 6; i++) {
+    if (existsSync(join(dir, 'backend')) && existsSync(join(dir, 'package.json'))) return dir;
+    const parent = resolve(dir, '..');
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..');
 }
 
 /** Supervises only VoiceStudio's bundled business and media worker. */
