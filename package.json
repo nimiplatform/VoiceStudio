@@ -35,7 +35,7 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "@nimiplatform/app-tools": "^0.16.0-rc.10",
+    "@nimiplatform/app-tools": "^0.16.0-rc.12",
     "@nimiplatform/nimi-coding": "0.7.0",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",

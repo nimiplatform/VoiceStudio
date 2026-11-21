@@ -6,6 +6,10 @@ AGENTS.md text eol=lf
 .nimi/methodology/authority-authoring.yaml text eol=lf
 .github/workflows/nimi-app-release.yml text eol=lf
 .github/workflows/nimi-web-release.yml text eol=lf
+.nimi/**/*.yaml text eol=lf
+nimi.app.yaml text eol=lf
+NIMI_APP.md text eol=lf
+NIMI_APP.zh.md text eol=lf
 
 # Hash-pinned legal texts (tests/test_cla_workflow.py): identical bytes on every OS.
 .github/CLA-*.md text eol=lf

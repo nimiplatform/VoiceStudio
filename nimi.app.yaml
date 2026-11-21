@@ -22,10 +22,89 @@ storage_policy:
       purpose: VoiceStudio voices, media, projects and business settings
       expected_size_band: Varies with imported and generated media
 metadata:
-  summary: Create voices, dub video, transcribe speech and produce audiobooks with Nimi.
+  summary: Create voices, synthesize speech, produce audiobooks, transcribe recordings, and dub video with Nimi.
   icon: electron/build/icons/icon.png
   release_notes: NIMI_RELEASE_NOTES.md
   author: VoiceStudio contributors
+  homepage_url: https://github.com/nimiplatform/VoiceStudio
+  support_url: https://github.com/nimiplatform/VoiceStudio/issues
+  storefront:
+    category: audio-music
+    default_locale: en
+    locales:
+      en:
+        tags:
+          - Voice Cloning
+          - Text to Speech
+          - Audiobooks
+          - Transcription
+          - Video Dubbing
+        highlights:
+          - title: Voice Cloning & Saved Profiles
+            description: Clone voices from reference audio, save reusable profiles with speaking directions, and synthesize speech through Nimi.
+          - title: Stories & Audiobook Studio
+            description: Organize chapters and multi-speaker scripts with emotion and pause cues, voice casting, and M4B or MP3 export.
+          - title: Speech Transcription & Export
+            description: Transcribe recordings or audio files with waveform playback, searchable history, and plain-text or SRT export.
+          - title: Video Dubbing & Local Workspace
+            description: Separate vocals, transcribe, translate, and review timed dubbing segments while keeping projects on your PC.
+      zh:
+        display_name: VoiceStudio
+        summary: 一站式 AI 声音创作工坊：通过 Nimi 托管模型完成声音克隆、语音合成、有声书制作、语音转写与视频配音。
+        introduction: NIMI_APP.zh.md
+        tags:
+          - 声音克隆
+          - 语音合成
+          - 有声书
+          - 语音转写
+          - 视频配音
+        highlights:
+          - title: 声音克隆与声线档案
+            description: 基于参考音频创建并复用专属声线档案，保留描述与表达提示，通过 Nimi 统一完成语音合成。
+          - title: 故事与有声书制作
+            description: 支持章节大纲、多角色配音与情绪停顿标签控制，按需导出 M4B 章节有声书或 MP3 音频。
+          - title: 语音转写与字幕导出
+            description: 导入录音或音频文件生成转写文本，支持波形对照回放、历史检索以及纯文本或 SRT 字幕导出。
+          - title: 视频配音与本地项目库
+            description: 串联人声分离、转写、翻译与分句时间轴校对，音频素材与配音工程保留在你的 PC 本地工作区。
+    media:
+      cover:
+        path: assets/storefront/cover-en.webp
+        locales:
+          zh: assets/storefront/cover-zh.webp
+      gallery:
+        - id: speech-studio
+          kind: image
+          path: assets/storefront/studio-en.webp
+          locales:
+            zh: assets/storefront/studio-zh.webp
+          caption:
+            en: "Voice cloning & speech studio: reuse saved voice profiles, manage recent takes, and audition waveform playback"
+            zh: "声音克隆与合成工坊：复用声线档案、管理历史生成记录并实时试听波形"
+        - id: audiobook
+          kind: image
+          path: assets/storefront/audiobook-en.webp
+          locales:
+            zh: assets/storefront/audiobook-zh.webp
+          caption:
+            en: "Audiobook studio: organize chapters, insert emotion and pause cues, cast voices, and export M4B or MP3"
+            zh: "有声读物工坊：编排章节大纲、插入情绪与停顿标签、分配角色声线并导出 M4B 或 MP3"
+        - id: transcribe
+          kind: image
+          path: assets/storefront/transcribe-en.webp
+          locales:
+            zh: assets/storefront/transcribe-zh.webp
+          caption:
+            en: "Speech transcription & dictation: transcribe recordings with searchable history, waveform playback, and TXT or SRT export"
+            zh: "语音转写与听写：导入音频或录音转写，支持历史检索、波形回放及纯文本或 SRT 字幕导出"
+        - id: dubbing
+          kind: image
+          path: assets/storefront/dubbing-en.webp
+          locales:
+            zh: assets/storefront/dubbing-zh.webp
+          caption:
+            en: "Video & audio dubbing studio: review timed dialogue segments on the waveform timeline and prepare translated dubs"
+            zh: "视频与音频配音工坊：在波形时间轴上校对分段对白与译文，按角色分配声线并生成配音"
 local_development:
   mobile:
     command: pnpm run dev:android

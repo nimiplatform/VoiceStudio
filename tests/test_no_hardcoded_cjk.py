@@ -43,6 +43,8 @@ _ALLOWED_FILES = {
     "electron/src/main/blank-window-guard.ts": "Matches localized window text.",
     "README.md": "Presents translated project copy.",
     "README.upstream.md": "Archived upstream README language-switcher links.",
+    "NIMI_APP.zh.md": "Chinese Nimi storefront user guide required for bilingual App presentation.",
+    "nimi.app.yaml": "Declares localized Chinese Nimi storefront metadata alongside English copy.",
     "docs/data_preparation.md": "Includes multilingual data examples.",
     "docs/voice-design.md": "Documents multilingual voice prompts.",
     "docs/engines/omnivoice.md": "Documents engine vocabulary.",
