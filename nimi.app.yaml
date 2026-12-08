@@ -1,110 +1,475 @@
+schema_version: 2
 app_id: nimiplatform.voicestudio
 public_slug: voicestudio
-display_name: VoiceStudio
-version: 0.5.9
 profile: standalone
 manifest_role: submitted-input
+carriers:
+  - native
+  - web
+  - mobile
+surface_tone: dark
+access_mode: auth-required
+locales:
+  en:
+    display_name: VoiceStudio
+    summary: Work with voices, transcribe recordings, narrate chapters and dub video in a PC audio workspace. A connected browser can work with that same PC.
+  zh:
+    display_name: VoiceStudio
+    summary: 在电脑上创建声线、转写录音、编排有声书或为视频配音。浏览器连接这台电脑后，也能使用同一个声音工作区。
 app_access:
   - runtime.consume
-  - integration.provide
-  - integration.consume
-capability_contract_refs:
-  - audio.synthesize
-  - audio.transcribe
-  - voice.create
-  - text.generate
-  - audio.separate
-required_standardized_feature_refs: []
+  - remote.tunnel
+ai_slots:
+  - slot_id: speech
+    capability_contract: audio.synthesize
+    label: Speech synthesis
+    description: Generate voice narration, dialogue takes, and audiobook audio.
+    required: true
+  - slot_id: transcribe
+    capability_contract: audio.transcribe
+    label: Speech transcription
+    description: Transcribe recordings, live dictation, and dubbing tracks.
+    required: false
+  - slot_id: voice
+    capability_contract: voice.create
+    label: Voice cloning
+    description: Create cloned and designed voice assets from reference clips.
+    required: false
+  - slot_id: text
+    capability_contract: text.generate
+    label: Translation and script editing
+    description: Translate subtitles, refine dictation, and fit dubbing scripts.
+    required: false
+  - slot_id: separate
+    capability_contract: audio.separate
+    label: Audio separation
+    description: Separate vocals and background stems for video dubbing and cleanup.
+    required: false
+remote_access:
+  mode: pc-app-tunnel
+  routes:
+    - path: /api/health
+      methods: [GET]
+      kind: http
+    - path: /api/engines
+      methods: [GET]
+      kind: http
+    - path: /api/generate
+      methods: [POST]
+      kind: http
+    - path: /api/generate/recover
+      methods: [POST]
+      kind: http
+    - path: /api/audio/:filename
+      methods: [GET]
+      kind: http
+    - path: /api/audio/:dir/:filename
+      methods: [GET]
+      kind: http
+    - path: /api/watermark/status
+      methods: [GET]
+      kind: http
+    - path: /api/watermark/settings
+      methods: [POST]
+      kind: http
+    - path: /api/projects
+      methods: [GET, POST]
+      kind: http
+    - path: /api/projects/:project_id
+      methods: [GET, PUT, PATCH, DELETE]
+      kind: http
+    - path: /api/project-bundles/export
+      methods: [POST]
+      kind: http
+    - path: /api/project-bundles/import
+      methods: [POST]
+      kind: http
+    - path: /api/project-bundles
+      methods: [GET]
+      kind: http
+    - path: /api/project-bundles/:identifier/document
+      methods: [GET]
+      kind: http
+    - path: /api/project-bundles/:identifier
+      methods: [GET]
+      kind: http
+    - path: /api/personalities
+      methods: [GET]
+      kind: http
+    - path: /api/profiles
+      methods: [GET, POST]
+      kind: http
+    - path: /api/profiles/:profile_id
+      methods: [GET, PUT, DELETE]
+      kind: http
+    - path: /api/profiles/:profile_id/image
+      methods: [GET, PUT]
+      kind: http
+    - path: /api/profiles/:profile_id/audio
+      methods: [GET, PUT]
+      kind: http
+    - path: /api/profiles/:profile_id/usage
+      methods: [GET]
+      kind: http
+    - path: /api/profiles/:profile_id/lock
+      methods: [POST]
+      kind: http
+    - path: /api/profiles/:profile_id/unlock
+      methods: [POST]
+      kind: http
+    - path: /api/profiles/:profile_id/consent
+      methods: [POST, DELETE]
+      kind: http
+    - path: /api/profiles/:profile_id/attestation
+      methods: [POST, DELETE]
+      kind: http
+    - path: /api/export/record
+      methods: [POST]
+      kind: http
+    - path: /api/export/history
+      methods: [GET]
+      kind: http
+    - path: /api/export/history/:export_id
+      methods: [DELETE]
+      kind: http
+    - path: /api/glossary/:project_id
+      methods: [GET, POST, DELETE]
+      kind: http
+    - path: /api/glossary/:project_id/:term_id
+      methods: [PUT, DELETE]
+      kind: http
+    - path: /api/glossary/:project_id/auto-extract
+      methods: [POST]
+      kind: http
+    - path: /api/pronunciation
+      methods: [GET, POST]
+      kind: http
+    - path: /api/pronunciation/:entry_id
+      methods: [PUT, DELETE]
+      kind: http
+    - path: /api/pronunciation/test
+      methods: [POST]
+      kind: http
+    - path: /api/pronunciation/export
+      methods: [GET]
+      kind: http
+    - path: /api/pronunciation/import
+      methods: [POST]
+      kind: http
+    - path: /api/design/describe
+      methods: [POST]
+      kind: http
+    - path: /api/profile-images/search
+      methods: [GET]
+      kind: http
+    - path: /api/audiobook/plan
+      methods: [POST]
+      kind: http
+    - path: /api/audiobook/import
+      methods: [POST]
+      kind: http
+    - path: /api/audiobook/cover
+      methods: [POST]
+      kind: http
+    - path: /api/audiobook/preview
+      methods: [POST]
+      kind: http
+    - path: /api/audiobook
+      methods: [POST]
+      kind: http
+    - path: /api/audiobook/jobs
+      methods: [GET]
+      kind: http
+    - path: /api/audiobook/resume/:job_id
+      methods: [POST]
+      kind: http
+    - path: /api/longform/render
+      methods: [POST]
+      kind: http
+    - path: /api/longform/jobs
+      methods: [GET]
+      kind: http
+    - path: /api/longform/jobs/:job_id
+      methods: [DELETE]
+      kind: http
+    - path: /api/dub/parse-subtitle-text
+      methods: [POST]
+      kind: http
+    - path: /api/dub/history
+      methods: [GET, DELETE]
+      kind: http
+    - path: /api/dub/upload
+      methods: [POST]
+      kind: http
+    - path: /api/dub/ingest-url
+      methods: [POST]
+      kind: http
+    - path: /api/dub/translate
+      methods: [POST]
+      kind: http
+    - path: /api/dub/agent-fit
+      methods: [POST]
+      kind: http
+    - path: /api/dub/:action/:job_id
+      methods: [GET, POST, DELETE]
+      kind: http
+    - path: /api/dub/:action/:job_id/:item
+      methods: [GET]
+      kind: http
+    - path: /api/preview/upload
+      methods: [POST]
+      kind: http
+    - path: /api/preview/:filename
+      methods: [GET]
+      kind: http
+    - path: /api/tasks/stream/:task_id
+      methods: [GET]
+      kind: http
+    - path: /api/tasks/cancel/:task_id
+      methods: [POST]
+      kind: http
+    - path: /api/jobs
+      methods: [GET]
+      kind: http
+    - path: /api/jobs/:job_id
+      methods: [GET]
+      kind: http
+    - path: /api/jobs/:job_id/events
+      methods: [GET]
+      kind: http
+    - path: /api/gallery/categories
+      methods: [GET]
+      kind: http
+    - path: /api/gallery/voices
+      methods: [GET]
+      kind: http
+    - path: /api/gallery/voices/:voice_id
+      methods: [GET, PATCH, DELETE]
+      kind: http
+    - path: /api/gallery/search/youtube
+      methods: [POST]
+      kind: http
+    - path: /api/gallery/download
+      methods: [POST]
+      kind: http
+    - path: /api/gallery/upload
+      methods: [POST]
+      kind: http
+    - path: /api/gallery/voices/:voice_id/save-as-profile
+      methods: [POST]
+      kind: http
+    - path: /api/gallery/voices/:voice_id/preview
+      methods: [GET]
+      kind: http
+    - path: /api/gallery/voices/batch-delete
+      methods: [POST]
+      kind: http
+    - path: /api/gallery/voices/:voice_id/to-profile
+      methods: [POST]
+      kind: http
+    - path: /api/archetypes/categories
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/previews/status
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/previews
+      methods: [PUT]
+      kind: http
+    - path: /api/archetypes/previews/check
+      methods: [POST]
+      kind: http
+    - path: /api/archetypes
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/:archetype_id
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/:archetype_id/preview/state
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/:archetype_id/preview
+      methods: [GET]
+      kind: http
+    - path: /api/archetypes/:archetype_id/use
+      methods: [POST]
+      kind: http
+    - path: /api/media-tools/status
+      methods: [GET]
+      kind: http
+    - path: /api/batch/enqueue
+      methods: [POST]
+      kind: http
+    - path: /api/batch/jobs
+      methods: [GET]
+      kind: http
+    - path: /api/batch/jobs/:job_id
+      methods: [GET, DELETE]
+      kind: http
+    - path: /api/batch/jobs/:job_id/cancel
+      methods: [POST]
+      kind: http
+    - path: /api/batch/jobs/:job_id/retry
+      methods: [POST]
+      kind: http
+    - path: /api/batch/download/:job_id/:lang
+      methods: [GET]
+      kind: http
+    - path: /api/stats/usage
+      methods: [GET]
+      kind: http
+    - path: /api/history
+      methods: [GET, DELETE]
+      kind: http
+    - path: /api/history/:history_id/starred
+      methods: [PUT]
+      kind: http
+    - path: /api/history/:history_id
+      methods: [DELETE]
+      kind: http
+    - path: /api/dictation/readiness
+      methods: [GET]
+      kind: http
+    - path: /api/dictation/prefs
+      methods: [GET, POST, PUT]
+      kind: http
+    - path: /api/transcribe
+      methods: [POST]
+      kind: http
+    - path: /api/clean-audio
+      methods: [POST]
+      kind: http
+    - path: /api/convert
+      methods: [POST]
+      kind: http
+    - path: /api/tools/probe
+      methods: [POST]
+      kind: http
+    - path: /api/tools/direction
+      methods: [POST]
+      kind: http
+    - path: /api/tools/rate-fit
+      methods: [POST]
+      kind: http
+    - path: /api/tools/incremental
+      methods: [POST]
+      kind: http
+    - path: /api/tools/effects
+      methods: [GET]
+      kind: http
+    - path: /api/reference/import-url
+      methods: [POST]
+      kind: http
+    - path: /api/api/settings/analytics
+      methods: [GET, POST, PUT]
+      kind: http
+    - path: /api/api/settings/history-retention
+      methods: [GET, POST, PUT]
+      kind: http
+    - path: /api/api/settings/dictation-refinement
+      methods: [GET, POST, PUT]
+      kind: http
+    - path: /api/ws/events
+      kind: websocket
+    - path: /api/ws/transcribe
+      kind: websocket
 storage_policy:
   kind: app-owned-os-storage
   os_storage_disclosure:
-    - path_pattern: "%APPDATA%/OmniVoice"
+    - path_pattern: '%APPDATA%/OmniVoice'
       purpose: VoiceStudio voices, media, projects and business settings
       expected_size_band: Varies with imported and generated media
+build:
+  output_dir: dist-web
+  build_command: pnpm run build:web
+  test_command: pnpm run test:app
+  targets:
+    windows-x86_64:
+      payload_path: dist-electron-package/voicestudio-shell-win32-x64
+      runtime_entry: payload/voicestudio-shell.exe
+      build_command: pnpm run build:electron:production
 metadata:
-  summary: Create voices, synthesize speech, produce audiobooks, transcribe recordings, and dub video with Nimi.
   icon: electron/build/icons/icon.png
   release_notes: NIMI_RELEASE_NOTES.md
   author: VoiceStudio contributors
   homepage_url: https://github.com/nimiplatform/VoiceStudio
   support_url: https://github.com/nimiplatform/VoiceStudio/issues
   storefront:
-    category: audio-music
+    schema_version: 2
     default_locale: en
+    primary_genre: audio-music
+    secondary_genres: [video-media]
+    tag_ids: [voice, audio, text]
+    brand:
+      accent_color: '#FA92B5'
+      surface_tone: dark
     locales:
       en:
-        tags:
-          - Voice Cloning
-          - Text to Speech
-          - Audiobooks
-          - Transcription
-          - Video Dubbing
+        tagline: Turn recordings into transcripts and scripts into speech.
         highlights:
-          - title: Voice Cloning & Saved Profiles
-            description: Clone voices from reference audio, save reusable profiles with speaking directions, and synthesize speech through Nimi.
-          - title: Stories & Audiobook Studio
-            description: Organize chapters and multi-speaker scripts with emotion and pause cues, voice casting, and M4B or MP3 export.
-          - title: Speech Transcription & Export
-            description: Transcribe recordings or audio files with waveform playback, searchable history, and plain-text or SRT export.
-          - title: Video Dubbing & Local Workspace
-            description: Separate vocals, transcribe, translate, and review timed dubbing segments while keeping projects on your PC.
+          - id: transcription
+            title: Transcribe a recording
+            description: Upload audio, review the transcript and export text. Models that supply timestamps also support SRT subtitles.
+            showcase_id: web-transcript
+          - id: narration
+            title: Direct a voice performance
+            description: Reuse a saved voice, edit the script and audition a speech take before exporting.
+            showcase_id: speech-studio
+          - id: chapters
+            title: Narrate an audiobook
+            description: Arrange chapter text, cast speakers and render sections as the manuscript changes.
+            showcase_id: audiobook
       zh:
-        display_name: VoiceStudio
-        summary: 一站式 AI 声音创作工坊：通过 Nimi 托管模型完成声音克隆、语音合成、有声书制作、语音转写与视频配音。
-        introduction: NIMI_APP.zh.md
-        tags:
-          - 声音克隆
-          - 语音合成
-          - 有声书
-          - 语音转写
-          - 视频配音
+        tagline: 把录音转成文字，让脚本成为可以试听的旁白。
+        introduction_file: NIMI_APP.zh.md
         highlights:
-          - title: 声音克隆与声线档案
-            description: 基于参考音频创建并复用专属声线档案，保留描述与表达提示，通过 Nimi 统一完成语音合成。
-          - title: 故事与有声书制作
-            description: 支持章节大纲、多角色配音与情绪停顿标签控制，按需导出 M4B 章节有声书或 MP3 音频。
-          - title: 语音转写与字幕导出
-            description: 导入录音或音频文件生成转写文本，支持波形对照回放、历史检索以及纯文本或 SRT 字幕导出。
-          - title: 视频配音与本地项目库
-            description: 串联人声分离、转写、翻译与分句时间轴校对，音频素材与配音工程保留在你的 PC 本地工作区。
+          - id: transcription
+            title: 把录音转成文字
+            description: 上传录音后校对转写并导出文本。识别模型提供时间戳时，也能导出 SRT 字幕。
+            showcase_id: web-transcript
+          - id: narration
+            title: 试听脚本旁白
+            description: 选择已保存的声线，修改脚本并试听生成的语音，再导出满意的版本。
+            showcase_id: speech-studio
+          - id: chapters
+            title: 编排有声书
+            description: 整理章节、分配角色声线，按修改后的书稿分段生成朗读音频。
+            showcase_id: audiobook
     media:
-      cover:
-        path: assets/storefront/cover-en.webp
-        locales:
-          zh: assets/storefront/cover-zh.webp
-      gallery:
+      capsule_wide:
+        default: assets/storefront/voice-capsule.png
+        alt: {en: VoiceStudio waveform icon beside a pink audio signal., zh: VoiceStudio 声波图标与粉色音频波形。}
+      hero_banner:
+        default: assets/storefront/voice-hero.webp
+        focal_point: {x: 0.78, y: 0.49}
+        alt: {en: A pink sound wave and its reflection on a dark background., zh: 深色背景右侧的粉色声波及其倒影。}
+      showcase:
+        - id: web-transcript
+          kind: poster
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          default: assets/storefront/transcription-browser.png
+          title: {en: From recording to transcript, zh: 从录音到文字}
+          caption: {en: A five-second sample recording becomes an editable meeting reminder in the connected browser workspace., zh: 在已连接电脑的浏览器中，一段五秒录音被转写为可校对的会议提醒。}
+          alt: {en: Web transcription workspace displaying the Tuesday meeting reminder and its audio duration., zh: 网页转写工作区展示周二的会议提醒和录音时长。}
         - id: speech-studio
-          kind: image
-          path: assets/storefront/studio-en.webp
-          locales:
-            zh: assets/storefront/studio-zh.webp
-          caption:
-            en: "Voice cloning & speech studio: reuse saved voice profiles, manage recent takes, and audition waveform playback"
-            zh: "声音克隆与合成工坊：复用声线档案、管理历史生成记录并实时试听波形"
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          default: assets/storefront/studio-en.webp
+          locales: {zh: assets/storefront/studio-zh.webp}
+          title: {en: A voice for your script, zh: 为脚本选一个声音}
+          caption: {en: Edit the narration and audition a take with the selected voice., zh: 编辑旁白脚本，用选定的声线试听生成的片段。}
+          alt: {en: A narration script with a saved voice and a playback waveform., zh: 旁白脚本、已保存的声线与播放波形。}
         - id: audiobook
-          kind: image
-          path: assets/storefront/audiobook-en.webp
-          locales:
-            zh: assets/storefront/audiobook-zh.webp
-          caption:
-            en: "Audiobook studio: organize chapters, insert emotion and pause cues, cast voices, and export M4B or MP3"
-            zh: "有声读物工坊：编排章节大纲、插入情绪与停顿标签、分配角色声线并导出 M4B 或 MP3"
-        - id: transcribe
-          kind: image
-          path: assets/storefront/transcribe-en.webp
-          locales:
-            zh: assets/storefront/transcribe-zh.webp
-          caption:
-            en: "Speech transcription & dictation: transcribe recordings with searchable history, waveform playback, and TXT or SRT export"
-            zh: "语音转写与听写：导入音频或录音转写，支持历史检索、波形回放及纯文本或 SRT 字幕导出"
-        - id: dubbing
-          kind: image
-          path: assets/storefront/dubbing-en.webp
-          locales:
-            zh: assets/storefront/dubbing-zh.webp
-          caption:
-            en: "Video & audio dubbing studio: review timed dialogue segments on the waveform timeline and prepare translated dubs"
-            zh: "视频与音频配音工坊：在波形时间轴上校对分段对白与译文，按角色分配声线并生成配音"
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          default: assets/storefront/audiobook-en.webp
+          locales: {zh: assets/storefront/audiobook-zh.webp}
+          title: {en: Build a book chapter by chapter, zh: 按章节制作有声书}
+          caption: {en: Organize manuscript sections and prepare each chapter for narration., zh: 整理书稿段落，逐章准备朗读内容。}
+          alt: {en: Audiobook workspace with a chapter list and the selected chapter's text., zh: 有声书工作区中的章节列表和当前章节正文。}
 local_development:
   mobile:
     command: pnpm run dev:android

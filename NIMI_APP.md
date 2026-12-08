@@ -11,24 +11,17 @@ Create reusable voice profiles, synthesize natural speech, produce multi-speaker
 
 ## Getting started
 
-1. Open **VoiceStudio** from **Nimi Home** and keep Nimi running while working.
-2. Open **Settings → Models** inside VoiceStudio to choose your Nimi AI models for **Audio Synthesize**, **Voice Create**, **Audio Transcribe**, **Text Generate**, and **Audio Separate**. There is no separate VoiceStudio account and no automatic cloud fallback.
-3. Select a workspace from the left sidebar, provide your script, reference audio, or media file, and preview the output before exporting.
+1. Open VoiceStudio on your Windows PC and keep Nimi Home running. In **Settings → Models**, choose **Audio Transcribe** for recordings or **Audio Synthesize** for narration. You can also apply the models currently selected on this device.
+2. Open **Transcribe**, choose **Upload audio** and select a recording. Review and edit the transcript, then export plain text. SRT export requires timestamps from the recognition model.
+3. To work in a connected browser, keep the desktop VoiceStudio workspace open. Sign in to the Web App with Nimi, then allow this browser source to use the VoiceStudio PC workspace in **Home → Integrations**. The connection control shows which PC is available.
 
-> Voice cloning, story/audiobook narration, and dubbing synthesis require a matching **Voice Create** and **Audio Synthesize** model family in Nimi. Mismatched model families fail explicitly with `ai-voice-target-model-mismatch`.
+Voice cloning and narration with custom voices require compatible **Voice Create** and **Audio Synthesize** models. Available languages, timings and voice controls depend on your selections. Use reference recordings with permission and identify synthetic audio when sharing it.
 
-## Platform & model requirements
+## Storage and access
 
-- **Supported desktop target**: Currently distributed for **Windows x64** PCs through Nimi Home. macOS and Linux native packages are not yet released.
-- **Companion clients**: Browser companion access (`voicestudio.workspace.v2`) and Android builds are not yet publicly released. Public remote access requires a future post-0.5.9 PC release and separate Nimi Registry admission.
-- **Model behavior varies**: Available languages, timestamps, voice controls, and output formats depend on the Nimi Local or Cloud models you select. Review pronunciation, transcripts, and subtitle timing before publishing.
+Voices, projects and generated audio belong to your PC workspace under `%APPDATA%/OmniVoice`. Browser transcript history belongs to this browser profile and PC workspace. Export important transcripts before clearing browser data. Reconnecting to the same workspace can restore in-progress editing. Signing out ends the session and clears its in-memory drafts.
 
-## Data handling & synthetic audio notice
-
-- **Local workspace storage**: Voices, projects, recordings, and generated outputs stay on your PC in `%APPDATA%/OmniVoice`. Keep backups of original recordings and export finished work before moving or clearing local data.
-- **AI routing**: Model inference follows the Nimi Local or Cloud resources you configure. When you choose a Cloud model, only the input required for that task is sent to the selected service; storing projects locally does not mean inference runs locally.
-- **Synthetic voice responsibility**: Generated voices are synthetic. Only clone voices when you have permission to use the reference audio, and make synthetic origin clear when sharing outputs.
-- **Optional diagnostics**: Anonymous usage stats and crash diagnostics remain off unless you explicitly opt in inside Settings.
+A cloud model receives the input needed for its task. Choose a local model to keep inference on your PC. Optional diagnostics and usage reporting are off until enabled. Browser access requires a compatible running VoiceStudio desktop version; the older publicly distributed Windows 0.5.9 package does not provide the browser workspace.
 
 ## License & support
 
