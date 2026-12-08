@@ -1,10 +1,10 @@
 import type { CapacitorConfig } from '@capacitor/cli';
-import type { NimiRemoteAppConfig } from '@nimiplatform/kit/core/app-session';
+import type { NimiRemoteAppConfig } from '@nimiplatform/app-shell';
 import { resolveDevelopmentRealm } from '@nimiplatform/app-tools/development';
 
 const realm = resolveDevelopmentRealm();
 if (realm.name !== 'local') throw new Error('VoiceStudio Android has only a local test source. Select --realm local; official App Links are not admitted.');
-export const mobileAccess: Omit<NimiRemoteAppConfig, 'fetch'> = {
+export const mobileAccess: Omit<NimiRemoteAppConfig, 'fetch' | 'credentialMode'> = {
   appId: 'nimiplatform.voicestudio',
   clientId: 'nimiplatform.voicestudio.android.dev',
   realmEnvironmentId: realm.environmentId,
