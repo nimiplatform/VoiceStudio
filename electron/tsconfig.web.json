@@ -65,7 +65,6 @@
     "src/shared/repair-request.ts",
     "src/shared/download-failure.ts",
     "src/shared/web-api-routing.ts",
-    "src/shared/web-business-contract.ts",
     "src/shared/utils/browserWorkspaceStorage.ts"
   ]
 }

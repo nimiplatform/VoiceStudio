@@ -13,6 +13,7 @@ import soundfile as sf
 
 from business.carrier import call, until_disconnected
 from business.audio import transcribe_file
+from business.worker_auth import verify_worker_token
 from services.aec import NlmsEchoCanceller
 
 router = APIRouter()
@@ -134,8 +135,7 @@ async def transcribe(request: Request):
 
 @router.websocket("/ws/transcribe")
 async def live(ws: WebSocket):
-    import hmac
-    if not hmac.compare_digest(ws.query_params.get("worker_token", ""), os.environ["VOICESTUDIO_WORKER_SECRET"]):
+    if not verify_worker_token(ws.query_params.get("worker_token", "")):
         await ws.close(code=1008)
         return
     await ws.accept()

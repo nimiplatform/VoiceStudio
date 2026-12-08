@@ -9,7 +9,15 @@ import {
 import { createTrayIcon } from './tray-icon';
 import { MAC_TRAFFIC_LIGHTS } from '../shared/utils/windowChrome';
 import { installWatchFolders } from './watch-folders';
-import { WebBusinessProvider } from './web-business';
+import type {
+  NimiElectronLocalAppTunnelProxy,
+  RegisteredNimiElectronAppBridge,
+} from '@nimiplatform/kit/shell/electron/main';
+import {
+  VOICESTUDIO_TUNNEL_ROUTES,
+  createTunnelAuthForwarder,
+  type TunnelAuthForwarder,
+} from './tunnel-bridge';
 import { installNativeCapture } from './native-capture';
 import { isTrustedRenderer } from './trusted-renderer';
 import { dirname, join } from 'node:path';
@@ -101,7 +109,10 @@ installMainProcessErrorHandlers(mainErrors);
 let mainWindow: BrowserWindow | null = null;
 let closeWatch: (() => void) | null = null;
 let supervisor: BackendSupervisor | null = null;
-let webBusiness: WebBusinessProvider | null = null;
+let nimiBridge: RegisteredNimiElectronAppBridge | null = null;
+let tunnelForwarder: TunnelAuthForwarder | null = null;
+let tunnelProxy: NimiElectronLocalAppTunnelProxy | null = null;
+let tunnelGeneration = 0;
 let quitting = false;
 // Set when the OS ends the session (Windows log off or shutdown).
 let sessionEnding = false;
@@ -215,9 +226,71 @@ function terminalCommandOptions(): TerminalCommandOptions {
   };
 }
 
+async function stopTunnel(): Promise<void> {
+  const closingProxy = tunnelProxy;
+  tunnelProxy = null;
+  const closingForwarder = tunnelForwarder;
+  tunnelForwarder = null;
+  await Promise.allSettled([
+    closingProxy?.close() ?? Promise.resolve(),
+    closingForwarder?.close() ?? Promise.resolve(),
+  ]);
+}
+
+async function startTunnelForActiveSession(generation: number): Promise<void> {
+  const bridge = nimiBridge;
+  const backend = supervisor;
+  if (quitting || generation !== tunnelGeneration || !bridge || !backend) return;
+
+  await stopTunnel();
+  if (quitting || generation !== tunnelGeneration) return;
+
+  const forwarder = await createTunnelAuthForwarder({
+    targetOrigin: backend.baseUrl,
+    workerSecret: backend.workerSecret,
+    routes: VOICESTUDIO_TUNNEL_ROUTES,
+  });
+  if (quitting || generation !== tunnelGeneration) {
+    await forwarder.close().catch(() => undefined);
+    return;
+  }
+  tunnelForwarder = forwarder;
+  try {
+    const proxy = await bridge.startLocalAppTunnel({
+      baseUrl: forwarder.baseUrl,
+      routes: VOICESTUDIO_TUNNEL_ROUTES,
+      locationPolicy: 'strip',
+      onClosed: () => {
+        if (tunnelProxy === proxy) tunnelProxy = null;
+        if (tunnelForwarder === forwarder) {
+          tunnelForwarder = null;
+          void forwarder.close().catch(() => undefined);
+        }
+      },
+    });
+    if (quitting || generation !== tunnelGeneration) {
+      await proxy.close().catch(() => undefined);
+      await forwarder.close().catch(() => undefined);
+      return;
+    }
+    tunnelProxy = proxy;
+  } catch (error) {
+    if (tunnelForwarder === forwarder) tunnelForwarder = null;
+    await forwarder.close().catch(() => undefined);
+    throw error;
+  }
+}
+
 async function tearDownNativeResources(): Promise<void> {
-  const remoteTeardown = webBusiness?.close() ?? Promise.resolve();
-  webBusiness = null;
+  tunnelGeneration += 1;
+  const remoteTeardown = stopTunnel();
+  const bridge = nimiBridge;
+  nimiBridge = null;
+  try {
+    bridge?.unregister();
+  } catch (error) {
+    mainErrors.record(error, 'unhandledRejection');
+  }
   const diagnosticTeardown = diagnostics?.close() ?? Promise.resolve();
   idleShutdown?.stop();
   idleShutdown = null;
@@ -227,12 +300,21 @@ async function tearDownNativeResources(): Promise<void> {
   } catch {
     /* a stale record is harmless: terminal commands verify the backend */
   }
-  closeWatch?.();
-  closeWatch = null;
-  closeCapture?.();
-  closeCapture = null;
-  tray?.destroy();
-  tray = null;
+  try {
+    closeWatch?.();
+  } finally {
+    closeWatch = null;
+  }
+  try {
+    closeCapture?.();
+  } finally {
+    closeCapture = null;
+  }
+  try {
+    tray?.destroy();
+  } finally {
+    tray = null;
+  }
   const proxyTeardown = closeDevProxy?.() ?? Promise.resolve();
   closeDevProxy = null;
   await Promise.allSettled([
@@ -241,8 +323,11 @@ async function tearDownNativeResources(): Promise<void> {
     proxyTeardown,
     diagnosticTeardown,
   ]);
-  closeDirectoryScopes?.();
-  closeDirectoryScopes = null;
+  try {
+    closeDirectoryScopes?.();
+  } finally {
+    closeDirectoryScopes = null;
+  }
 }
 
 function beginOrderlyQuit(flushPersistence = true): Promise<void> {
@@ -250,18 +335,30 @@ function beginOrderlyQuit(flushPersistence = true): Promise<void> {
   quitPreparation = (async () => {
     if (flushPersistence) await flushRendererPersistence();
     const teardown = tearDownNativeResources();
-    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 5000));
-    await Promise.race([teardown, timeout]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, 5000);
+    });
+    try {
+      await Promise.race([teardown, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  })().finally(() => {
     quitting = true;
     if (relaunchIntent) {
       // A launch arrived while this instance was stopping: start it afresh.
       // An AppImage's mount disappears with this process, so relaunch the image.
       // Keep this process's profile and launcher switches (e.g. Snap's --no-sandbox).
-      const args = relaunchArguments(relaunchIntent, process.argv);
-      app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args } : { args });
+      try {
+        const args = relaunchArguments(relaunchIntent, process.argv);
+        app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE, args } : { args });
+      } catch (error) {
+        mainErrors.record(error, 'unhandledRejection');
+      }
     }
     app.quit();
-  })();
+  });
   return quitPreparation;
 }
 
@@ -576,26 +673,73 @@ if (singleInstance && !app.requestSingleInstanceLock()) {
       closeDirectoryScopes = restoreSecurityScopedDirectories();
 
       let jobs: NimiJobs | undefined;
-      const nimi = registerNimiHost(supervisedRenderer || APP_ORIGIN + '/index.html',
-        () => { jobs?.invalidate(); supervisor?.cancelTasks(); const previous = webBusiness; webBusiness = null; void previous?.close(); },
-        services => {
+      let sessionReadyPendingTunnel = false;
+      const nimi = registerNimiHost(
+        supervisedRenderer || APP_ORIGIN + '/index.html',
+        () => {
+          tunnelGeneration += 1;
+          sessionReadyPendingTunnel = false;
+          jobs?.invalidate();
+          supervisor?.cancelTasks();
+          void stopTunnel();
+        },
+        (services) => {
           jobs = new NimiJobs(services);
           if (supervisor) {
-            const previous = webBusiness;
-            webBusiness = new WebBusinessProvider(services, supervisor, join(app.getPath('temp'), 'voicestudio-web-' + randomUUID()), error => {
-              const failure = error as { message?: string; reasonCode?: string; reasonMetadata?: Readonly<Record<string, string>> };
-              mainErrors.record({ operation: 'VoiceStudio workspace registration/poll', message: failure.message, reasonCode: failure.reasonCode, reasonMetadata: failure.reasonMetadata }, 'unhandledRejection');
+            const generation = tunnelGeneration;
+            void startTunnelForActiveSession(generation).catch((error: unknown) => {
+              if (quitting || generation !== tunnelGeneration) return;
+              const failure = error as {
+                message?: string;
+                reasonCode?: string;
+                reasonMetadata?: Readonly<Record<string, string>>;
+              };
+              mainErrors.record(
+                {
+                  operation: 'VoiceStudio pc-app-tunnel startup',
+                  message: failure.message ?? String(error),
+                  reasonCode: failure.reasonCode,
+                  reasonMetadata: failure.reasonMetadata,
+                },
+                'unhandledRejection',
+              );
             });
-            void previous?.close();
+          } else {
+            sessionReadyPendingTunnel = true;
           }
-        });
+        },
+      );
+      nimiBridge = nimi;
       jobs ??= new NimiJobs(nimi.services);
-      const backend = new BackendSupervisor({ run: async (operation, input, signal) => {
-        await nimi.prepareSession(signal);
-        signal.throwIfAborted();
-        return jobs!.run(operation, input, signal);
-      } });
+      const backend = new BackendSupervisor({
+        run: async (operation, input, signal) => {
+          await nimi.prepareSession(signal);
+          signal.throwIfAborted();
+          return jobs!.run(operation, input, signal);
+        },
+      });
       supervisor = backend;
+      if (sessionReadyPendingTunnel) {
+        sessionReadyPendingTunnel = false;
+        const generation = tunnelGeneration;
+        void startTunnelForActiveSession(generation).catch((error: unknown) => {
+          if (quitting || generation !== tunnelGeneration) return;
+          const failure = error as {
+            message?: string;
+            reasonCode?: string;
+            reasonMetadata?: Readonly<Record<string, string>>;
+          };
+          mainErrors.record(
+            {
+              operation: 'VoiceStudio pc-app-tunnel startup',
+              message: failure.message ?? String(error),
+              reasonCode: failure.reasonCode,
+              reasonMetadata: failure.reasonMetadata,
+            },
+            'unhandledRejection',
+          );
+        });
+      }
       console.log(`[supervisor] backend root: ${backendRoot()} (packaged=${app.isPackaged})`);
       backend.subscribe((s) => {
         diagnosticStatus.observe(s);

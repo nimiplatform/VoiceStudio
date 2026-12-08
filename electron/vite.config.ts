@@ -19,7 +19,7 @@ export default defineConfig({
     __BUILD_COMMIT__: JSON.stringify('000000000'),
     __DISTRIBUTION_TARGET__: JSON.stringify('direct'),
     __WEB_DEPLOYMENT__: false,
-    __NIMI_WEB_RELEASE_BASE__: JSON.stringify(''),
+    __NIMI_CARRIER__: JSON.stringify('desktop'),
   },
   resolve: {
     alias: {

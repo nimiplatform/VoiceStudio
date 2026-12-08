@@ -1,17 +1,26 @@
 """VoiceStudio's local business API. Nimi inference runs only in the parent Host."""
-import asyncio
-import base64
-from contextlib import asynccontextmanager
-import hmac
-import io
-import json
 import os
 from pathlib import Path
-import platform
 import sys
+
+# Scrub the Host-issued worker secret from process environment immediately on
+# startup so child processes (ffmpeg, ffprobe, yt-dlp, etc.) never inherit it.
+_startup_worker_secret = os.environ.pop("VOICESTUDIO_WORKER_SECRET", None) or ""
 
 # Make the App's deterministic utility package available in source and frozen builds.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from business import worker_auth
+
+worker_auth.set_worker_secret(_startup_worker_secret)
+del _startup_worker_secret
+
+import asyncio
+import base64
+from contextlib import asynccontextmanager
+import io
+import json
+import platform
 
 # Retain the App's existing data-location preference without loading old model
 # credentials or inference settings into this business-only process.
@@ -33,12 +42,9 @@ from core.config import DATA_DIR, OUTPUTS_DIR, VOICES_DIR
 from core.db import init_db
 from core.version import APP_VERSION
 
-_secret = os.environ.get("VOICESTUDIO_WORKER_SECRET", "")
-
-
 @asynccontextmanager
 async def lifespan(app):
-    if not _secret:
+    if not worker_auth.get_worker_secret():
         raise RuntimeError("The VoiceStudio business worker must be launched by its Host")
     await asyncio.to_thread(init_db)
     from core.tasks import task_manager
@@ -64,7 +70,7 @@ class WorkerAuthentication:
         if scope['type'] == 'http':
             from starlette.datastructures import Headers
             token = Headers(scope=scope).get('X-VoiceStudio-Worker', '')
-            if not _secret or not hmac.compare_digest(token, _secret):
+            if not worker_auth.verify_worker_token(token):
                 response = JSONResponse({'detail': 'Business worker access denied'}, status_code=403)
                 await response(scope, receive, send)
                 return
@@ -188,7 +194,7 @@ def audio(filename: str):
 
 @app.websocket('/ws/events')
 async def events(ws: WebSocket):
-    if not hmac.compare_digest(ws.query_params.get('worker_token', ''), _secret):
+    if not worker_auth.verify_worker_token(ws.query_params.get('worker_token', '')):
         await ws.close(code=1008)
         return
     from api.routers.events import ws_events

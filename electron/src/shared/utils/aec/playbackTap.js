@@ -15,7 +15,7 @@ import { publishFarEnd } from './farEndBus';
 import { buildAntiAliasChain, resampleInterleavedFrame } from './micCapture';
 
 const resolveWorkletUrl = () =>
-  typeof location !== 'undefined' && location.pathname.endsWith('/workspace.html')
+  typeof location !== 'undefined' && /^https?:$/u.test(location.protocol)
     ? new URL('./aec-worklet.js', location.href).pathname
     : '/aec-worklet.js';
 

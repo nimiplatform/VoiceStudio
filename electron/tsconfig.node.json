@@ -23,7 +23,6 @@
     "vite.shared.config.ts",
     "src/main/**/*",
     "src/preload/**/*",
-    "src/shared/web-business-contract.ts",
     "src/shared/web-api-routing.ts",
     "src/shared/repair-request.ts",
     "src/shared/download-failure.ts",

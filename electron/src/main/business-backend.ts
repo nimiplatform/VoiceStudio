@@ -40,6 +40,7 @@ export class BackendSupervisor {
   };
   constructor(private readonly jobs: Pick<NimiJobs, 'run'>) {}
   get status(): BackendStatus { return { ...this.value, elapsedMs: this.startedAt ? Date.now() - this.startedAt : 0 }; }
+  get workerSecret(): string { return this.secret; }
   requestHeaders(): Record<string, string> { return { 'X-VoiceStudio-Worker': this.secret }; }
   subscribe(listener: (status: BackendStatus) => void) {
     this.listeners.add(listener);
