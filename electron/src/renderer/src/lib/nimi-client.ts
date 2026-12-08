@@ -1,48 +1,16 @@
 import { getNimiShell, type NimiDeclaredAiSlot } from '@nimiplatform/app-shell';
 import type { NimiAIConfigEffectiveSelection, NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
 
-export const NIMI_APP_ID = 'nimiplatform.voicestudio';
+const shellBootstrap =
+  typeof __NIMI_APP_SHELL_BOOTSTRAP__ !== 'undefined' ? __NIMI_APP_SHELL_BOOTSTRAP__ : undefined;
 
-export const NIMI_AI_SLOTS: readonly NimiDeclaredAiSlot[] = [
-  {
-    slotId: 'speech',
-    capabilityContract: 'audio.synthesize',
-    label: 'Speech synthesis',
-    required: true,
-  },
-  {
-    slotId: 'transcribe',
-    capabilityContract: 'audio.transcribe',
-    label: 'Speech transcription',
-    required: false,
-  },
-  {
-    slotId: 'voice',
-    capabilityContract: 'voice.create',
-    label: 'Voice cloning',
-    required: false,
-  },
-  {
-    slotId: 'text',
-    capabilityContract: 'text.generate',
-    label: 'Translation & editing',
-    required: false,
-  },
-  {
-    slotId: 'separate',
-    capabilityContract: 'audio.separate',
-    label: 'Audio separation',
-    required: false,
-  },
-];
+export const NIMI_APP_ID = shellBootstrap?.appId ?? '';
 
-export const NIMI_CAPABILITIES = [
-  'audio.synthesize',
-  'audio.transcribe',
-  'voice.create',
-  'text.generate',
-  'audio.separate',
-] as const;
+export const NIMI_AI_SLOTS: readonly NimiDeclaredAiSlot[] = shellBootstrap?.aiSlots ?? [];
+
+export const NIMI_CAPABILITIES: readonly string[] = NIMI_AI_SLOTS.map(
+  (slot) => slot.capabilityContract,
+);
 
 export interface VoiceStudioNimiClient {
   readonly auth: {
@@ -62,7 +30,7 @@ const client: VoiceStudioNimiClient = {
         sessionBound: connected,
         actionHint: connected
           ? undefined
-          : shell?.snapshot.issue?.actionHint ?? shell?.snapshot.issue?.message ?? undefined,
+          : (shell?.snapshot.issue?.actionHint ?? shell?.snapshot.issue?.message ?? undefined),
       };
     },
   },

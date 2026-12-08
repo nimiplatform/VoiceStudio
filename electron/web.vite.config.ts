@@ -7,6 +7,8 @@ import existing from './electron.vite.config';
 const repoRoot = resolve(import.meta.dirname, '..');
 const { server: _nativeServer, ...renderer } = (existing as { renderer: Record<string, unknown> })
   .renderer;
+const { __NIMI_APP_SHELL_BOOTSTRAP__: _desktopBootstrap, ...webRendererDefine } =
+  (renderer.define as Record<string, unknown>) ?? {};
 
 export default defineConfig(({ mode }) => {
   const rawEnv = { ...loadEnv(mode, repoRoot, ''), ...process.env };
@@ -26,7 +28,7 @@ export default defineConfig(({ mode }) => {
     ...renderer,
     cacheDir: resolve(import.meta.dirname, 'node_modules/.vite-web'),
     define: {
-      ...(renderer.define as Record<string, unknown>),
+      ...webRendererDefine,
       __NIMI_CARRIER__: JSON.stringify('web'),
     },
     plugins: [

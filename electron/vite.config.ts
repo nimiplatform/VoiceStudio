@@ -1,9 +1,21 @@
 // Vite+ (`vp test` / `vp check`) config for the RENDERER unit tests only.
 // The Electron dev/build pipeline lives in electron.vite.config.ts.
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import {
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest,
+} from '@nimiplatform/app-tools/vite';
+
+const nimiManifest = parseAppManifestV2(
+  readFileSync(resolve(import.meta.dirname, '../nimi.app.yaml'), 'utf-8'),
+);
+const desktopShellBootstrap = projectShellBootstrapFromManifest(nimiManifest, {
+  carrier: 'native',
+});
 
 export default defineConfig({
   // `vp fmt` / `vp check` read Oxfmt settings from here, not from .oxfmtrc.json
@@ -20,6 +32,7 @@ export default defineConfig({
     __DISTRIBUTION_TARGET__: JSON.stringify('direct'),
     __WEB_DEPLOYMENT__: false,
     __NIMI_CARRIER__: JSON.stringify('desktop'),
+    __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(desktopShellBootstrap),
   },
   resolve: {
     alias: {

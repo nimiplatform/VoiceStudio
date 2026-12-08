@@ -3,6 +3,10 @@ import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+import {
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest,
+} from '@nimiplatform/app-tools/vite';
 import { rewriteDevApiProxyPath } from './src/shared/web-api-routing.ts';
 import { DEFAULT_BACKEND_PORT, DEFAULT_WEB_PORT, PRODUCT_NAME } from '../config/app-config.mjs';
 import { buildCommit } from '../config/build-commit.mjs';
@@ -13,6 +17,12 @@ const version = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'),
 ).version;
 const backendPort = process.env.OMNIVOICE_PORT || String(DEFAULT_BACKEND_PORT);
+const nimiManifest = parseAppManifestV2(
+  readFileSync(resolve(import.meta.dirname, '../nimi.app.yaml'), 'utf8'),
+);
+const desktopShellBootstrap = projectShellBootstrapFromManifest(nimiManifest, {
+  carrier: 'native',
+});
 
 export default defineConfig({
   root,
@@ -42,6 +52,7 @@ export default defineConfig({
     __BUILD_COMMIT__: JSON.stringify(buildCommit()),
     __WEB_DEPLOYMENT__: true,
     __NIMI_CARRIER__: JSON.stringify('desktop'),
+    __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(desktopShellBootstrap),
   },
   resolve: {
     alias: {

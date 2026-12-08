@@ -10,7 +10,6 @@ import './styles/globals.css';
 import './i18n';
 import './hooks/use-appearance';
 import { App } from './app';
-import { NIMI_AI_SLOTS, NIMI_APP_ID } from './lib/nimi-client';
 import { installPreloadRecovery } from './lib/preload-recovery';
 import { installGlobalErrorRecovery } from './lib/global-error-recovery';
 import { installForeignDomGuard } from './lib/foreign-dom-guard';
@@ -23,19 +22,14 @@ installPreloadRecovery();
 const isCaptureWindow = window.location.hash === '#/capture';
 
 if (!isCaptureWindow) {
-  if (!document.getElementById('nimi-shell-bootstrap')) {
+  if (
+    !document.getElementById('nimi-shell-bootstrap') &&
+    typeof __NIMI_APP_SHELL_BOOTSTRAP__ !== 'undefined'
+  ) {
     const bootstrapScript = document.createElement('script');
     bootstrapScript.type = 'application/json';
     bootstrapScript.id = 'nimi-shell-bootstrap';
-    bootstrapScript.textContent = JSON.stringify({
-      appId: NIMI_APP_ID,
-      slug: 'voicestudio',
-      displayName: 'VoiceStudio',
-      surfaceTone: 'dark',
-      accessMode: 'auth-required',
-      carrier: 'native',
-      aiSlots: NIMI_AI_SLOTS,
-    });
+    bootstrapScript.textContent = JSON.stringify(__NIMI_APP_SHELL_BOOTSTRAP__);
     document.head.appendChild(bootstrapScript);
   }
   ensureNimiShellMounted(document);

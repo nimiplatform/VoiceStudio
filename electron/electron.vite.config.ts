@@ -4,6 +4,10 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import {
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest,
+} from '@nimiplatform/app-tools/vite';
+import {
   DEFAULT_BACKEND_PORT,
   DEFAULT_ELECTRON_DEV_PORT,
   DEFAULT_ELECTRON_PROXY_PORT,
@@ -19,6 +23,12 @@ import { writeSupermetryConfig } from '../config/supermetry-app.mjs';
 const frontendPkg = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf-8')) as {
   version: string;
 };
+const nimiManifest = parseAppManifestV2(
+  readFileSync(resolve(__dirname, '../nimi.app.yaml'), 'utf-8'),
+);
+const desktopShellBootstrap = projectShellBootstrapFromManifest(nimiManifest, {
+  carrier: 'native',
+});
 
 const define = {
   __APP_VERSION__: JSON.stringify(frontendPkg.version),
@@ -84,7 +94,10 @@ export default defineConfig({
         },
       },
     ],
-    define,
+    define: {
+      ...define,
+      __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(desktopShellBootstrap),
+    },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),
