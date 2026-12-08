@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { isWebWorkspace, readWebWorkspace } from '@/lib/web-connection';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { getNimiClient } from '@/lib/nimi-client';
+import { isWebWorkspace } from '@/lib/web-connection';
 
 export function StatusBar({
   compact = false,
@@ -17,13 +17,7 @@ export function StatusBar({
   const { t } = useTranslation();
   const session = useQuery({
     queryKey: ['nimi-session'],
-    queryFn: () =>
-      isWebWorkspace
-        ? readWebWorkspace().then((value) => ({
-            sessionBound: value.stage === 'ready',
-            actionHint: t('nimi.web_workspace'),
-          }))
-        : getNimiClient().auth.status(),
+    queryFn: () => getNimiClient().auth.status(),
     refetchInterval: 15000,
   });
   return (
@@ -57,6 +51,11 @@ export function StatusBar({
           {compact ? 'Nimi' : t('nimi.configuration')}
         </Link>
       </div>
+      {!isWebWorkspace && !inline && (
+        <div className="mt-2">
+          <nimi-status-pill variant={compact ? 'icon' : 'compact'} align="start" />
+        </div>
+      )}
       {!compact && !session.data?.sessionBound && (
         <p className="mt-2 break-words">{session.data?.actionHint || session.error?.message}</p>
       )}

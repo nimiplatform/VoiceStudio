@@ -1,5 +1,6 @@
+import { useRemoteUiDraft } from '@/lib/store/remote-ui-drafts';
 import { WorkspaceFileInput } from '@/components/workspace-file-input';
-import { isAndroidWorkspace, isWebWorkspace } from '@/lib/web-connection';
+import { isAndroidWorkspace, isWebWorkspace, subscribeWorkspaceConnection, workspaceConnected } from '@/lib/web-connection';
 import { workspaceLocalStorage } from '@shared/utils/browserWorkspaceStorage';
 import { SecondarySidebar } from '@/components/workspace-sidebar';
 import SearchableSelect from '@shared/components/SearchableSelect';
@@ -74,12 +75,13 @@ import { formatShortcut } from '@shared/utils/dictationShortcut';
 export function TranscriptionsPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const connected = useSyncExternalStore(subscribeWorkspaceConnection, workspaceConnected);
   const live = useMemo(() => new LiveDictation(), []);
   const liveState = useSyncExternalStore(live.subscribe, live.getSnapshot);
   const liveBusy = ['starting', 'recording', 'transcribing'].includes(liveState.stage);
   useEffect(() => () => live.cancel(), [live]);
   const [entries, setEntries] = useState(loadTranscriptions);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useRemoteUiDraft<number | null>('transcription-selection', null);
   const [search, setSearch] = useState('');
   const [url, setUrl] = useState<string | null>(null);
   const inputLanguage = useDictationInputLanguage();
@@ -133,8 +135,7 @@ export function TranscriptionsPage() {
     [entries, search],
   );
   const selected = visible.find((entry) => entry.id === selectedId);
-  const [correction, setCorrection] = useState<string | null>(null);
-  useEffect(() => setCorrection(null), [selectedId]);
+  const [correction, setCorrection] = useRemoteUiDraft<string | null>(`transcription-edit:${selectedId}`, null);
   const saveCorrection = () => {
     if (!selected || correction === null || !correction.trim()) return;
     try {
@@ -351,7 +352,7 @@ export function TranscriptionsPage() {
               </div>
               <WorkspaceFileInput
                 workspaceKey="transcriptions/audio"
-                disabled={busy || capturing || !fileReadiness.data?.ready}
+                disabled={busy || capturing || !connected || !fileReadiness.data?.ready}
                 ref={input}
                 type="file"
                 accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm"
@@ -366,7 +367,7 @@ export function TranscriptionsPage() {
                 <>
                   <Button
                     variant="outline"
-                    disabled={busy || capturing || !fileReadiness.data?.ready}
+                    disabled={busy || capturing || !connected || !fileReadiness.data?.ready}
                     onClick={() => input.current?.click()}
                   >
                     <UploadIcon />
@@ -379,7 +380,7 @@ export function TranscriptionsPage() {
                       liveBusy ||
                       recording.isStarting ||
                       recording.isCleaning ||
-                      !fileReadiness.data?.ready
+                      !connected || !fileReadiness.data?.ready
                     }
                     onClick={() =>
                       recording.isRecording ? recording.stop() : void recording.start()
@@ -394,7 +395,7 @@ export function TranscriptionsPage() {
                   {!liveBusy ? (
                     <Button
                       variant="outline"
-                      disabled={busy || capturing || !dictationReadiness.data?.ready}
+                      disabled={busy || capturing || !connected || !dictationReadiness.data?.ready}
                       title={
                         shortcut.data?.accelerator
                           ? `${t('engineSidebar.dictation')} · ${formatShortcut(shortcut.data.accelerator)}`
@@ -453,7 +454,7 @@ export function TranscriptionsPage() {
             </div>
           </div>
           <p className="mx-auto w-full max-w-4xl px-6 py-2 text-xs text-muted-foreground">{t(isWebWorkspace ? 'transcriptions.remote_input_language_scope' : 'transcriptions.input_language_scope')}</p>
-          {!dictationReadiness.data?.ready && !dictationReadiness.isPending && (
+          {!connected || !dictationReadiness.data?.ready && !dictationReadiness.isPending && (
             <DictationSetup onReady={() => void dictationReadiness.refetch()} />
           )}
           <div className="border-b border-border/50 px-6 py-3">
@@ -720,7 +721,7 @@ export function TranscriptionsPage() {
                 ) : !busy && !capturing ? (
                   <div className="mt-6 flex flex-wrap justify-center gap-2">
                     <Button
-                      disabled={busy || capturing || !dictationReadiness.data?.ready}
+                      disabled={busy || capturing || !connected || !dictationReadiness.data?.ready}
                       onClick={() => void startLiveDictation()}
                     >
                       <KeyboardIcon />
@@ -728,7 +729,7 @@ export function TranscriptionsPage() {
                     </Button>
                     <Button
                       variant="outline"
-                      disabled={busy || capturing || !fileReadiness.data?.ready}
+                      disabled={busy || capturing || !connected || !fileReadiness.data?.ready}
                       onClick={() => input.current?.click()}
                     >
                       <UploadIcon />
@@ -736,7 +737,7 @@ export function TranscriptionsPage() {
                     </Button>
                     <Button
                       variant="outline"
-                      disabled={busy || capturing || !fileReadiness.data?.ready}
+                      disabled={busy || capturing || !connected || !fileReadiness.data?.ready}
                       onClick={() => void recording.start()}
                     >
                       <MicIcon />

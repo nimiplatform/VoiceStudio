@@ -4365,19 +4365,7 @@
     "referenceUrlHint": "Importe unha URL pública de audio para reprodución e clonación. A importación non executa IA. Ao editar ou reducir o ruído úsase o ficheiro editado no canto da URL. Os ficheiros locais nunca se publican.",
     "referencePreview": "Descargar copia de vista previa",
     "web_workspace": "Manteña VoiceStudio aberto no seu PC e permita esta orixe en Home → Integrations. Este navegador edita as voces, proxectos e tarefas dese PC; os ficheiros descárganse aquí. Os borradores do navegador permanecen neste navegador.",
-    "web_configuration": "A IA emprega a configuración gardada na aplicación do PC. Cámbiea en VoiceStudio no PC en Configuración → Nimi. Iniciar sesión na web non a copia nin a substitúe.",
     "web_pc_setting": "Xestione esta opción do PC en VoiceStudio no PC. Non é un permiso do navegador nin unha localización de ficheiros do navegador.",
-    "mobile_saving": "Gardando {{name}} neste dispositivo…",
-    "mobile_saved": "Gardouse {{name}} no destino seleccionado.",
-    "mobile_save_canceled": "Cancelouse o gardado do ficheiro. O orixinal permanece no PC.",
-    "mobile_file_picker": "Escoller un ficheiro en Android",
-    "mobile_file_retained": "O seu ficheiro consérvase. Volva conectar o PC orixinal, reabra a entrada orixinal e continúe explicitamente. Non se envía nada automaticamente.",
-    "mobile_upload_unconfirmed": "A conexión rematou despois de solicitar o envío. Comprobe o resultado no PC antes de escoller o ficheiro de novo; non se repetirá automaticamente.",
-    "mobile_continue_upload": "Continuar co ficheiro seleccionado",
-    "mobile_discard_file": "Descartar selección",
-    "mobile_workspace": "Manteña VoiceStudio aberto no seu PC e permita esta orixe de Android en Home → Integrations. As voces, proxectos, tarefas e a IA permanecen nese PC. Os ficheiros gárdanse neste dispositivo; os borradores e o historial de transcricións permanecen nesta aplicación de Android.",
-    "integration_permission_required": "En PC Home → Integrations, permita que esta orixe acceda ao espazo de traballo de VoiceStudio no PC e ténteo de novo. A aprobación de inicio de sesión da orixe é un paso separado.",
-    "pc_workspace_unavailable": "Abra VoiceStudio no PC conectado e ténteo de novo. Este espazo de traballo do PC non está dispoñible neste momento.",
-    "connection_details": "Detalles da conexión"
+    "mobile_workspace": "Manteña VoiceStudio aberto no seu PC e permita esta orixe de Android en Home → Integrations. As voces, proxectos, tarefas e a IA permanecen nese PC. Os ficheiros gárdanse neste dispositivo; os borradores e o historial de transcricións permanecen nesta aplicación de Android."
   }
 }

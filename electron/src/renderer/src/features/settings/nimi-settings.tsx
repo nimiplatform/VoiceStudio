@@ -1,47 +1,71 @@
-import { isWebWorkspace, readWebWorkspace } from '@/lib/web-connection';
-import { useCallback, useEffect, useState } from 'react';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { useTranslation } from 'react-i18next';
-import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
-import { ModelConfigAIConfigSurface } from '@nimiplatform/kit/features/model-config';
-import { getNimiClient, NIMI_APP_ID, NIMI_CAPABILITIES } from '@/lib/nimi-client';
+import { Button } from '@/components/ui/button';
 
-// Aligns the generated reference's AIConfig panel with VoiceStudio's Settings page.
 export function NimiSettings() {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot] = useState<NimiAIConfigSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      if (isWebWorkspace) { setSnapshot((await readWebWorkspace()).configuration); return; }
-      const client = getNimiClient();
-      const status = await client.auth.status();
-      if (!status.sessionBound) throw new Error(status.reasonCode);
-      setSnapshot(await client.aiConfig.get());
-    } catch (cause) {
-      setSnapshot(null);
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void refresh(); }, [refresh]);
-  if (isWebWorkspace) return <section className="space-y-4 p-4"><h2>{t('nimi.configuration')}</h2><p>{t('nimi.web_configuration')}</p>{error && <p role="alert">{error}</p>}<ul>{snapshot?.effectiveSelections.map(item => <li key={item.capabilityContract}>{item.capabilityContract}: {item.state}</li>)}</ul><button onClick={() => void refresh()}>{t('common.retry')}</button></section>;
-  return <ModelConfigAIConfigSurface
-    context={{ owner: 'app-ai-config', appId: NIMI_APP_ID }}
-    capabilityContracts={NIMI_CAPABILITIES}
-    capabilities={snapshot?.config ? snapshot.config.capabilities as never : snapshot ? null : undefined}
-    revision={snapshot?.revision}
-    effectiveSelections={snapshot?.effectiveSelections}
-    listOptions={(query) => getNimiClient().aiConfig.listOptions(query)}
-    loading={loading && !snapshot}
-    loadError={error}
-    onRetry={() => { void refresh(); }}
-    onOverwrite={async (input) => {
-      const result = await getNimiClient().aiConfig.overwrite(input);
-      if (result.outcome === 'committed') await refresh();
-      return result;
-    }}
-    copy={{ title: t('nimi.configuration'), description: t('nimi.configuration_description') }}
-  />;
+
+  return (
+    <section className="space-y-6 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold">{t('nimi.configuration')}</h2>
+          <p className="text-sm text-muted-foreground">{t('nimi.configuration_description')}</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <nimi-status-pill variant="pill" align="start" />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => getNimiShell()?.openModelDrawer('speech')}
+          >
+            {t('nimi.configuration')}
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">Speech synthesis</div>
+            <div className="text-xs text-muted-foreground">audio.synthesize</div>
+          </div>
+          <nimi-model-pill slot-id="speech" />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">Speech transcription</div>
+            <div className="text-xs text-muted-foreground">audio.transcribe</div>
+          </div>
+          <nimi-model-pill slot-id="transcribe" />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">Voice cloning</div>
+            <div className="text-xs text-muted-foreground">voice.create</div>
+          </div>
+          <nimi-model-pill slot-id="voice" />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">Translation &amp; editing</div>
+            <div className="text-xs text-muted-foreground">text.generate</div>
+          </div>
+          <nimi-model-pill slot-id="text" />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium">Audio separation</div>
+            <div className="text-xs text-muted-foreground">audio.separate</div>
+          </div>
+          <nimi-model-pill slot-id="separate" />
+        </div>
+      </div>
+    </section>
+  );
 }

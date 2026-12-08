@@ -1,3 +1,4 @@
+import { isWebWorkspace } from '@/lib/web-connection';
 import { HomeRecentProjects, type HomeRecentProject } from './home-recent-projects';
 import { HomeFeatureIcon } from './home-feature-icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -254,7 +255,7 @@ export function HomePage() {
           <section aria-labelledby="home-new-projects">
             {heroHidden ? (
               <h2 id="home-new-projects" className="sr-only">
-                {t('homeUi.title')}
+                {isWebWorkspace ? 'VoiceStudio' : t('homeUi.title')}
               </h2>
             ) : (
               <div
@@ -294,7 +295,7 @@ export function HomePage() {
                             />
                           }
                         >
-                          {t('homeUi.title')}
+                          {isWebWorkspace ? 'VoiceStudio' : t('homeUi.title')}
                         </TooltipTrigger>
                         <TooltipContent surface="theme" side="bottom">
                           {t('siteBrowser.preview')}
@@ -302,7 +303,7 @@ export function HomePage() {
                       </Tooltip>
                     </h2>
                     <p className="mt-3 max-w-[80ch] text-sm leading-relaxed text-foreground/65">
-                      {t('homeUi.subtitle')}
+                      {isWebWorkspace ? t('transcriptions.home_description') : t('homeUi.subtitle')}
                     </p>
                     <div className="home-hero-meta">
                       {version && (

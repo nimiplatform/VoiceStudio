@@ -1,5 +1,7 @@
 import { registerPlugin } from '@capacitor/core';
-import { MAX_TRANSFER_BYTES, TRANSFER_CHUNK_BYTES } from '../../../shared/web-business-contract';
+
+const MAX_TRANSFER_BYTES = 512 * 1024 * 1024;
+const TRANSFER_CHUNK_BYTES = 64 * 1024;
 
 const files = registerPlugin<{
   beginExport(input: { name: string; mimeType: string; size: number }): Promise<{ id: string }>;

@@ -5,7 +5,6 @@ import { CLONE_MAX_SECONDS, REF_HARD_MAX_SECONDS } from '@/lib/api/generate';
 import { probeAudioDuration } from '@/lib/audio/probe';
 import { createObjectUrl, revokeObjectUrl } from '@/lib/audio/object-url';
 import { patchCloneSettings } from './clone-settings';
-import { isAndroidWorkspace, readWorkspaceDraft, workspaceUiMessage } from '../web-connection';
 
 export interface ReferenceState {
   sourceUri?: string;
@@ -31,8 +30,7 @@ export function setRecordingBusy(busy: boolean) {
   recordingBusyStore.setState(() => busy);
 }
 
-const restored = isAndroidWorkspace() ? readWorkspaceDraft<Omit<ReferenceState, 'objectUrl' | 'pending'>>('reference') : undefined;
-export const referenceStore = new Store<ReferenceState>(restored ? { ...restored, objectUrl: restored.file ? createObjectUrl(restored.file) : null } : EMPTY);
+export const referenceStore = new Store<ReferenceState>(EMPTY);
 
 // Monotonic token so a slow probe for an older pick can never overwrite a
 // newer one (drop two files quickly, or clear while a probe is in flight).
@@ -45,10 +43,6 @@ export function useReference(): ReferenceState {
 function replaceState(next: ReferenceState): void {
   revokeObjectUrl(referenceStore.state.objectUrl);
   referenceStore.setState(() => next);
-  if (isAndroidWorkspace()) {
-    const { objectUrl: _url, pending: _pending, ...draft } = next;
-    workspaceUiMessage({ type: 'draft', key: 'reference', value: draft });
-  }
 }
 
 export function clearReference(): void {

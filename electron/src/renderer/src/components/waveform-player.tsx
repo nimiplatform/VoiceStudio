@@ -5,6 +5,7 @@ import { isAudioProvider, type MediaPlayerProps } from '@vidstack/react';
 import WaveSurfer from 'wavesurfer.js';
 import { Button } from '@/components/ui/button';
 import { useTheme } from '@/hooks/use-theme';
+import { useTunnelMediaUrl } from '@/lib/api/tunnel-media';
 import {
   publishPlaybackClock,
   resetPlaybackClock,
@@ -99,11 +100,12 @@ export const WaveformPlayer = memo(function WaveformPlayer({
   const localPlayerRef = useRef<MediaPlayerInstance>(null);
   const player = externalPlayerRef ?? localPlayerRef;
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
+  const resolvedSrc = useTunnelMediaUrl(src);
   return (
     <StudioMediaPlayer
       playerRef={player}
       sourceKey={source}
-      src={audioSource(src)}
+      src={resolvedSrc ? audioSource(resolvedSrc) : undefined}
       viewType="audio"
       loop={loop}
       autoPlay={autoPlay}
@@ -120,7 +122,7 @@ export const WaveformPlayer = memo(function WaveformPlayer({
       <MediaProvider loaders={audioLoaders} className="hidden" />
       <WaveformControls
         showWaveform={showWaveform}
-        src={src}
+        src={resolvedSrc ?? ''}
         height={height}
         compact={compact}
         durationHint={durationHint}
@@ -187,7 +189,7 @@ function WaveformControls({
   }, [player, time]);
   useEffect(() => {
     setWaveReady(false);
-    if (!showWaveform || !container.current || !media) return;
+    if (!showWaveform || !container.current || !media || !src) return;
     const ws = WaveSurfer.create({
       container: container.current,
       media,

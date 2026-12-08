@@ -1,13 +1,16 @@
-import { isAndroidWorkspace, webBusinessCall } from './web-connection';
+import { getNimiShell } from '@nimiplatform/app-shell';
+import { isAndroidWorkspace } from './web-connection';
 import { getBridge } from '@/components/bridge';
 import { saveNativeData } from '@/lib/native-save';
 
-export async function saveLocalFile(blob: Blob, suggestedName: string) {
+export async function saveLocalFile(
+  blob: Blob,
+  suggestedName: string,
+): Promise<{ canceled: boolean; path?: string; bytesWritten?: number }> {
   if (isAndroidWorkspace()) {
-    return webBusinessCall<{ canceled: boolean; path?: string }>('client.download', {
-      blob,
-      name: suggestedName,
-    });
+    const { deliverAndroidFile } = await import('./android-download');
+    const signal = getNimiShell()?.scope?.signal ?? new AbortController().signal;
+    return deliverAndroidFile(blob, suggestedName, signal);
   }
   if (getBridge()) {
     const saved = await saveNativeData({

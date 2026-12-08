@@ -1,7 +1,7 @@
 /* Adapted from T3 Code apps/web/src/index.css (MIT).
  * See electron/T3CODE-LICENSE.txt. */
 :root {
-  color-scheme: light;
+  color-scheme: dark light;
   --radius: 0.625rem;
   --background: var(--color-zinc-25);
   --app-chrome-background: var(--background);

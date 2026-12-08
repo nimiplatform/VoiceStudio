@@ -57,6 +57,22 @@ export function App() {
       .catch(() => {});
   }, [t]);
   useEffect(() => {
+    const invalidateNimiState = () => {
+      void queryClient.invalidateQueries({ queryKey: ['nimi-ai-config'] });
+      void queryClient.invalidateQueries({ queryKey: ['nimi-session'] });
+      void queryClient.invalidateQueries({ queryKey: ['llm-skills'] });
+      void queryClient.invalidateQueries({ queryKey: ['translation-engines'] });
+    };
+    window.addEventListener('nimi:scope-change', invalidateNimiState);
+    window.addEventListener('nimi:slot-change', invalidateNimiState);
+    window.addEventListener('nimi:state-change', invalidateNimiState);
+    return () => {
+      window.removeEventListener('nimi:scope-change', invalidateNimiState);
+      window.removeEventListener('nimi:slot-change', invalidateNimiState);
+      window.removeEventListener('nimi:state-change', invalidateNimiState);
+    };
+  }, []);
+  useEffect(() => {
     const app = getBridge()?.app;
     if (!app) return;
     return app.onNavigate((path) => {

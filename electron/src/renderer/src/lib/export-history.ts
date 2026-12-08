@@ -1,5 +1,6 @@
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { getBridge } from '@/components/bridge';
-import { isWebWorkspace, isAndroidWorkspace, webBusinessCall } from './web-connection';
+import { isWebWorkspace, isAndroidWorkspace } from './web-connection';
 import { API_BASE, apiFetch, apiJson } from '@/lib/api/client';
 import { saveLocalFile } from '@/lib/local-export';
 import { saveBackendFile } from '@/lib/native-save';
@@ -40,10 +41,9 @@ export async function saveExport(url: string, suggestedName: string) {
     if (!response.ok) throw new Error(`VoiceStudio export failed (${response.status})`);
     const blob = await response.blob();
     if (isAndroidWorkspace()) {
-      const saved = await webBusinessCall<{ canceled: boolean }>('client.download', {
-        blob,
-        name: suggestedName,
-      });
+      const { deliverAndroidFile } = await import('./android-download');
+      const signal = getNimiShell()?.scope?.signal ?? new AbortController().signal;
+      const saved = await deliverAndroidFile(blob, suggestedName, signal);
       return { ...saved, path: null };
     }
     const objectUrl = URL.createObjectURL(blob);

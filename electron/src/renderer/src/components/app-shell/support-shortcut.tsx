@@ -1,3 +1,4 @@
+import { isWebWorkspace } from '@/lib/web-connection';
 import { Link } from '@tanstack/react-router';
 import { GemIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +14,9 @@ const CLASSES =
   'support-shortcut app-no-drag flex items-center gap-1 px-1.5 focus-visible:outline-2 focus-visible:outline-ring';
 
 export function SupportShortcut() {
+  return isWebWorkspace ? null : <DesktopSupportShortcut />;
+}
+function DesktopSupportShortcut() {
   const { t } = useTranslation();
   const { state } = useAccount();
   // Three states: signed out -> "Get Pro" (plans page); signed in on a non-Pro plan ->

@@ -15,6 +15,7 @@ import {
 } from '@vidstack/react';
 import { useEffect, useRef, type RefObject } from 'react';
 import { claimPlayback } from '@/lib/audio/playback';
+import { useTunnelMediaUrl } from '@/lib/api/tunnel-media';
 import { useAecEnabled } from '@/lib/store/dictation-settings';
 import { attachPlaybackTap } from '@shared/utils/aec/playbackTap';
 
@@ -81,6 +82,39 @@ export function videoSource(
   return type || fallbackType ? { src, type: (type || fallbackType) as VideoSrc['type'] } : src;
 }
 
+function extractMediaSrcUrl(src: MediaPlayerProps['src']): string | undefined {
+  if (typeof src === 'string') return src;
+  if (
+    src &&
+    !Array.isArray(src) &&
+    typeof src === 'object' &&
+    'src' in src &&
+    typeof src.src === 'string'
+  ) {
+    return src.src;
+  }
+  return undefined;
+}
+
+function replaceMediaSrcUrl(
+  src: MediaPlayerProps['src'],
+  resolvedUrl: string | undefined,
+): MediaPlayerProps['src'] {
+  if (typeof src === 'string') return resolvedUrl;
+  if (
+    src &&
+    !Array.isArray(src) &&
+    typeof src === 'object' &&
+    'src' in src &&
+    typeof src.src === 'string'
+  ) {
+    if (!resolvedUrl) return undefined;
+    if (resolvedUrl === src.src) return src;
+    return { ...src, src: resolvedUrl } as MediaPlayerProps['src'];
+  }
+  return src;
+}
+
 /** Shared provider, lifecycle and single-playback policy for every workspace. */
 export function StudioMediaPlayer({
   sourceKey,
@@ -94,6 +128,21 @@ export function StudioMediaPlayer({
   playbackGroup?: string;
   playerRef: RefObject<MediaPlayerInstance | null>;
 }) {
+  const rawSrcUrl = extractMediaSrcUrl(props.src);
+  const resolvedSrcUrl = useTunnelMediaUrl(rawSrcUrl, {
+    onError: (error) => {
+      if (!props.onError) return;
+      const detail = { code: 2 as const, message: error.message, error };
+      props.onError(
+        detail,
+        new CustomEvent('error', { detail }) as unknown as Parameters<
+          NonNullable<MediaPlayerProps['onError']>
+        >[1],
+      );
+    },
+  });
+  const resolvedPoster = useTunnelMediaUrl(props.poster);
+  const resolvedSrc = rawSrcUrl ? replaceMediaSrcUrl(props.src, resolvedSrcUrl) : props.src;
   const release = useRef<(() => void) | null>(null);
   const aecEnabled = useAecEnabled();
   const mediaElement = useRef<HTMLMediaElement | null>(null);
@@ -139,8 +188,10 @@ export function StudioMediaPlayer({
     <MediaPlayer
       // Vidstack falls back to the poster for lock-screen artwork, and an absent
       // poster resolves to the page URL, which Chromium rejects with a warning.
-      artwork={props.poster ? [{ src: props.poster }] : []}
+      artwork={resolvedPoster ? [{ src: resolvedPoster }] : []}
       {...props}
+      src={resolvedSrc}
+      poster={resolvedPoster}
       ref={playerRef}
       playsInline
       onProviderChange={(provider, event) => {

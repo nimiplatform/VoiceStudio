@@ -1,12 +1,11 @@
 import { getBridge } from '@/components/bridge';
-import { isWebWorkspace } from '../web-connection';
-import { RemoteBusinessSocket, type BusinessSocket } from '../web-business-transport';
 import { getBackendStatusSnapshot, type BackendStatus } from '@/hooks/use-backend-status';
 
 export type BackendWebSocketPath = '/ws/events' | '/ws/transcribe' | '/ws/tts';
-export type { BusinessSocket };
+export type BusinessSocket = WebSocket;
+
 export function createBackendSocket(url: string | URL): BusinessSocket {
-  return isWebWorkspace ? new RemoteBusinessSocket(new URL(url)) : new WebSocket(url);
+  return new WebSocket(url);
 }
 
 /** Resolve through main for packaged/authenticated remote sessions and Vite in local development. */

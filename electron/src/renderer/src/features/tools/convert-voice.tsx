@@ -18,6 +18,7 @@ import { useEngines } from '@/hooks/use-engines';
 import { useProfiles } from '@/hooks/use-profiles';
 import { useRecording } from '@/hooks/use-recording';
 import { ApiError, apiPath, describeError } from '@/lib/api/client';
+import { useTunnelMediaUrl } from '@/lib/api/tunnel-media';
 import { convertSpeech, type ConvertResult } from '@/lib/api/convert';
 import { queryKeys } from '@/lib/query';
 import { beginAppActivity } from '@/lib/app-activity';
@@ -51,6 +52,7 @@ export function ConvertVoice() {
   const setKeepDelivery = (value: boolean) => setConversion('keepDelivery', value);
   const setLanguage = (value: string) => setConversion('language', value);
   const setResult = (value: ConvertResult | null) => setConversion('result', value);
+  const resultVideoUrl = useTunnelMediaUrl(result?.video_url ? apiPath(result.video_url) : undefined);
   const [sourceUrl, setSourceUrl] = useState('');
   const [error, setError] = useState('');
   const [needsModel, setNeedsModel] = useState(false);
@@ -364,7 +366,7 @@ export function ConvertVoice() {
           </div>
           {result.video_url ? (
             <video
-              src={apiPath(result.video_url)}
+              src={resultVideoUrl}
               controls
               className="max-h-80 w-full rounded-md bg-black"
               aria-label={t('convert.video_result')}

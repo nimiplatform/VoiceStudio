@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { apiPath } from '@/lib/api/client';
+import { useTunnelMediaUrl } from '@/lib/api/tunnel-media';
 
 export function profileInitials(name: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -22,7 +23,8 @@ export function ProfileAvatar({
   className?: string;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const src = imageUrl?.startsWith('/profiles/') ? apiPath(imageUrl) : imageUrl;
+  const rawSrc = imageUrl?.startsWith('/profiles/') ? apiPath(imageUrl) : imageUrl;
+  const src = useTunnelMediaUrl(rawSrc);
   return (
     <span
       aria-hidden="true"
