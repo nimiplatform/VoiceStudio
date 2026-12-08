@@ -192,6 +192,7 @@ def test_nimi_version_mirrors_in_lockstep():
     assert json.loads((root / "electron/package.json").read_text(encoding="utf-8"))["version"] == canonical
     biz_ver = re.search(r'(?m)^version\s*=\s*"([^"]+)"', (root / "backend/business/pyproject.toml").read_text(encoding="utf-8")).group(1)
     assert biz_ver == canonical
-    manifest_ver = re.search(r'(?m)^version:\s*(\S+)\s*$', (root / "nimi.app.yaml").read_text(encoding="utf-8")).group(1)
-    assert manifest_ver == canonical
+    manifest = (root / "nimi.app.yaml").read_text(encoding="utf-8")
+    assert re.search(r'(?m)^schema_version:\s*2\s*$', manifest)
+    assert not re.search(r'(?m)^version:\s*', manifest)
     assert "root / 'pyproject.toml'" in (root / "backend/nimi-business.spec").read_text(encoding="utf-8")

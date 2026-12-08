@@ -95,10 +95,11 @@ def test_reference_url_blocks_redirect_to_private_address(monkeypatch):
 def test_saved_voice_asset_and_uri_survive_lock_unlock_and_db_reopen(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
+    from business import worker_auth
     from core.db import db_conn
     from core.config import OUTPUTS_DIR
     from api.routers.audiobook import _resolve_voice
-    monkeypatch.setattr(nimi_main, '_secret', 'business-unit-test')
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'business-unit-test')
     wav = io.BytesIO(); sf.write(wav, np.zeros(2400), 24000, format='WAV', subtype='PCM_16')
     with TestClient(nimi_main.app, headers={'X-VoiceStudio-Worker':'business-unit-test'}) as client:
         created = client.post('/profiles', data={'name':'URL voice','ref_audio_uri':'https://example.com/reference.wav',
@@ -125,13 +126,13 @@ def test_saved_voice_asset_and_uri_survive_lock_unlock_and_db_reopen(monkeypatch
 def test_uri_only_profile_save_has_no_download_or_inference(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import carrier, reference
+    from business import carrier, reference, worker_auth
     from api.routers.audiobook import _resolve_voice
     async def forbidden(*args, **kwargs):
         raise AssertionError('Saving a URI is business state, not an AI or download action')
     monkeypatch.setattr(carrier, 'call', forbidden)
     monkeypatch.setattr(reference, 'download_reference', forbidden)
-    monkeypatch.setattr(nimi_main, '_secret', 'business-unit-test')
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'business-unit-test')
     with TestClient(nimi_main.app, headers={'X-VoiceStudio-Worker':'business-unit-test'}) as client:
         result = client.post('/profiles', data={'name':'URI only','ref_audio_uri':'https://example.com/voice.wav','ref_audio_mime':'audio/wav'})
         assert result.status_code == 200, result.text
@@ -170,7 +171,7 @@ asyncio.run(check())
 def test_file_transcription_passes_explicit_language_without_inventing_detection(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import transcription, media
+    from business import transcription, media, worker_auth
     calls = []
     async def decode(source, target, **kwargs):
         target.write_bytes(source.read_bytes())
@@ -179,7 +180,7 @@ def test_file_transcription_passes_explicit_language_without_inventing_detection
         return {'text':'Transcript contract fixture.', 'language':''}
     monkeypatch.setattr(media, 'decode_to_wav', decode)
     monkeypatch.setattr(transcription, 'transcribe_file', recognize)
-    monkeypatch.setattr(nimi_main, '_secret', 'business-unit-test')
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'business-unit-test')
     wav = io.BytesIO(); sf.write(wav, np.zeros(2400), 24000, format='WAV', subtype='PCM_16')
     with TestClient(nimi_main.app, headers={'X-VoiceStudio-Worker':'business-unit-test'}) as client:
         for language, expected in [('Auto',''), ('English','en')]:
@@ -193,7 +194,7 @@ def test_file_transcription_passes_explicit_language_without_inventing_detection
 def test_live_language_reaches_partial_utterance_and_eof_asr(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import transcription
+    from business import transcription, worker_auth
     calls = []
     async def recognize(operation, payload):
         assert operation == 'transcribe'
@@ -203,9 +204,9 @@ def test_live_language_reaches_partial_utterance_and_eof_asr(monkeypatch):
         return {}
     monkeypatch.setattr(transcription, 'call', recognize)
     monkeypatch.setattr(transcription, 'refine_text', no_refinement)
-    monkeypatch.setenv('VOICESTUDIO_WORKER_SECRET', 'live-language-test')
-    monkeypatch.setattr(nimi_main, '_secret', 'live-language-test')
-    with TestClient(nimi_main.app) as client:
+    monkeypatch.delenv('VOICESTUDIO_WORKER_SECRET', raising=False)
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'live-language-test')
+    with TestClient(nimi_main.app, client=('127.0.0.1', 50000)) as client:
         for requested, expected in [('English', 'en'), ('Auto', '')]:
             calls.clear()
             with client.websocket_connect('/ws/transcribe?worker_token=live-language-test&language=' + requested) as ws:
@@ -238,15 +239,15 @@ def test_cleanup_disabled_does_not_send_recognized_text_to_any_model(monkeypatch
 def test_live_silence_never_submits_asr_and_keeps_capture_duration(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import transcription
+    from business import transcription, worker_auth
     calls = []
     async def unexpected(operation, payload):
         calls.append(payload)
         raise RuntimeError('Silence must not reach the recognizer')
     monkeypatch.setattr(transcription, 'call', unexpected)
-    monkeypatch.setenv('VOICESTUDIO_WORKER_SECRET', 'silence-test')
-    monkeypatch.setattr(nimi_main, '_secret', 'silence-test')
-    with TestClient(nimi_main.app) as client:
+    monkeypatch.delenv('VOICESTUDIO_WORKER_SECRET', raising=False)
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'silence-test')
+    with TestClient(nimi_main.app, client=('127.0.0.1', 50000)) as client:
         with client.websocket_connect('/ws/transcribe?worker_token=silence-test&language=English') as ws:
             ws.send_bytes(np.zeros(32000, dtype='<i2').tobytes())
             ws.send_text('EOF')
@@ -261,7 +262,7 @@ def test_live_keeps_short_preroll_and_all_speech_after_idle(monkeypatch):
     import base64
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import transcription
+    from business import transcription, worker_auth
     received = []
     async def recognize(operation, payload):
         samples, rate = sf.read(io.BytesIO(base64.b64decode(payload['base64'])), dtype='int16')
@@ -270,9 +271,9 @@ def test_live_keeps_short_preroll_and_all_speech_after_idle(monkeypatch):
     async def no_refinement(text): return {}
     monkeypatch.setattr(transcription, 'call', recognize)
     monkeypatch.setattr(transcription, 'refine_text', no_refinement)
-    monkeypatch.setenv('VOICESTUDIO_WORKER_SECRET', 'preroll-test')
-    monkeypatch.setattr(nimi_main, '_secret', 'preroll-test')
-    with TestClient(nimi_main.app) as client:
+    monkeypatch.delenv('VOICESTUDIO_WORKER_SECRET', raising=False)
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'preroll-test')
+    with TestClient(nimi_main.app, client=('127.0.0.1', 50000)) as client:
         with client.websocket_connect('/ws/transcribe?worker_token=preroll-test') as ws:
             ws.send_bytes(np.zeros(32000, dtype='<i2').tobytes())
             ws.send_bytes(np.full(3200, 4000, dtype='<i2').tobytes())
@@ -317,11 +318,11 @@ def test_business_import_does_not_load_inference_libraries():
 def test_saving_a_designed_voice_preserves_the_auditioned_audio(monkeypatch):
     from fastapi.testclient import TestClient
     import nimi_main
-    from business import carrier
+    from business import carrier, worker_auth
     async def unexpected_inference(*args, **kwargs):
         raise AssertionError('Saving an auditioned voice must not generate a different voice')
     monkeypatch.setattr(carrier, 'call', unexpected_inference)
-    monkeypatch.setattr(nimi_main, '_secret', 'business-unit-test')
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'business-unit-test')
     samples = np.linspace(-0.3, 0.3, 4800, dtype=np.float32)
     output = io.BytesIO()
     sf.write(output, samples, 24000, format='WAV', subtype='PCM_16')
@@ -419,7 +420,8 @@ def test_http_disconnect_cancels_business_operation(monkeypatch):
             await asyncio.Future()
         finally:
             cancelled.set()
-    monkeypatch.setattr(nimi_main, '_secret', 'disconnect-test')
+    from business import worker_auth
+    monkeypatch.setattr(worker_auth, '_worker_secret', 'disconnect-test')
     monkeypatch.setattr(nimi_main, 'generate_take', pending)
     async def scenario():
         listener = socket.socket()
@@ -430,7 +432,7 @@ def test_http_disconnect_cancels_business_operation(monkeypatch):
         try:
             while not server.started:
                 await asyncio.sleep(0.01)
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(trust_env=False) as client:
                 request = asyncio.create_task(client.post(f'http://127.0.0.1:{listener.getsockname()[1]}/generate',
                     headers={'X-VoiceStudio-Worker':'disconnect-test'}, data={'text':'cancel this pending operation'}))
                 await asyncio.wait_for(entered.wait(), 2)
@@ -605,3 +607,76 @@ def test_saved_preset_reference_survives_job_reload_without_new_design(monkeypat
     import pytest
     with pytest.raises(ValueError,match='audition is missing'):
         asyncio.run(dubbing.preset_conditioning('preset-reload-test',loaded,'preset:narrator','New line.','fr'))
+
+
+def test_worker_secret_is_scrubbed_from_env_and_child_processes_while_auth_works(tmp_path):
+    import subprocess
+    script = """
+import asyncio, os, subprocess, sys
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+import nimi_main
+from services.ffmpeg_utils import run_ffmpeg
+
+assert 'VOICESTUDIO_WORKER_SECRET' not in os.environ
+
+direct = subprocess.run(
+    [sys.executable, '-c', 'import os; print("present=" + str("VOICESTUDIO_WORKER_SECRET" in os.environ))'],
+    capture_output=True, text=True, check=True, timeout=5,
+)
+assert direct.stdout.strip() == 'present=False', direct.stdout
+
+async def check_ffmpeg_helper():
+    code, output, error = await run_ffmpeg(
+        [sys.executable, '-c', 'import os; print("present=" + str("VOICESTUDIO_WORKER_SECRET" in os.environ))'],
+        timeout=5,
+    )
+    assert code == 0, error
+    assert output.decode().strip() == 'present=False', output
+
+asyncio.run(check_ffmpeg_helper())
+
+with TestClient(nimi_main.app, client=('127.0.0.1', 50000)) as client:
+    assert client.get('/health').status_code == 403
+    assert client.get('/health', headers={'X-VoiceStudio-Worker': 'wrong-secret'}).status_code == 403
+    ok = client.get('/health', headers={'X-VoiceStudio-Worker': 'scrub-boundary-secret'})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()['service'] == 'voicestudio-business'
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect('/ws/transcribe?worker_token=wrong-secret'):
+            pass
+    assert exc_info.value.code == 1008
+
+    with client.websocket_connect('/ws/transcribe?worker_token=scrub-boundary-secret') as ws:
+        ws.send_text('EOF')
+        summary = ws.receive_json()
+        assert summary['final_kind'] == 'summary'
+
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect('/ws/events?worker_token=wrong-secret'):
+            pass
+    assert exc_info.value.code == 1008
+
+    with client.websocket_connect('/ws/events?worker_token=scrub-boundary-secret'):
+        pass
+
+assert 'VOICESTUDIO_WORKER_SECRET' not in os.environ
+print('scrub-ok')
+"""
+    env = {
+        **os.environ,
+        'OMNIVOICE_DATA_DIR': str(tmp_path / 'data'),
+        'HF_HUB_OFFLINE': '1',
+        'HF_HUB_CACHE': str(tmp_path / 'empty-hf'),
+        'PYTHONPATH': str(Path(__file__).resolve().parents[2]),
+        'VOICESTUDIO_WORKER_SECRET': 'scrub-boundary-secret',
+    }
+    result = subprocess.run(
+        [sys.executable, '-c', script],
+        capture_output=True, text=True, env=env, timeout=20, check=False,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert result.stdout.strip().endswith('scrub-ok'), result.stdout

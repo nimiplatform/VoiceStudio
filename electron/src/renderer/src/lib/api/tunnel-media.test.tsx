@@ -1,0 +1,168 @@
+import { act, render, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type FakeShell = {
+  snapshot: { runtime: { status: string } };
+  addEventListener: (name: string, fn: EventListener) => void;
+  removeEventListener: (name: string, fn: EventListener) => void;
+  emit: (name: string) => void;
+};
+
+let fakeShell: FakeShell | null = null;
+
+vi.mock('@nimiplatform/app-shell', () => ({
+  getNimiShell: () => fakeShell,
+}));
+
+import { useTunnelMediaUrl } from './tunnel-media';
+
+function createFakeShell(status: string): FakeShell {
+  const listeners = new Map<string, Set<EventListener>>();
+  return {
+    snapshot: { runtime: { status } },
+    addEventListener(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name)!.add(fn);
+    },
+    removeEventListener(name, fn) {
+      listeners.get(name)?.delete(fn);
+    },
+    emit(name) {
+      for (const fn of listeners.get(name) ?? []) {
+        fn(new Event(name));
+      }
+    },
+  };
+}
+
+function Probe({ url, onError }: { url?: string | null; onError?: (error: Error) => void }) {
+  const resolved = useTunnelMediaUrl(url, onError ? { onError } : undefined);
+  return <div data-testid="resolved">{resolved ?? ''}</div>;
+}
+
+describe('useTunnelMediaUrl', () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+
+  beforeEach(() => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'desktop');
+    fakeShell = null;
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it('returns /api/* URLs untouched on desktop without calling fetch', () => {
+    const fetchSpy = vi.spyOn(window, 'fetch');
+    const view = render(<Probe url="/api/audio/sample.wav" />);
+    expect(view.getByTestId('resolved').textContent).toBe('/api/audio/sample.wav');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('passes through blob:, data:, and external URLs untouched on web carrier', () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const fetchSpy = vi.spyOn(window, 'fetch');
+    for (const url of ['blob:https://example.test/1', 'data:image/png;base64,AA==', 'https://cdn.example.test/a.png']) {
+      const view = render(<Probe url={url} />);
+      expect(view.getByTestId('resolved').textContent).toBe(url);
+      view.unmount();
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('fetches /api/* media via window.fetch on web carrier and revokes blob URL on unmount and nimi:revoked', async () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const createSpy = vi.fn(() => 'blob:voicestudio/tunnel-1');
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createSpy;
+    URL.revokeObjectURL = revokeSpy;
+    const fetchSpy = vi
+      .spyOn(window, 'fetch')
+      .mockResolvedValue(new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), { status: 200 }));
+
+    const view = render(<Probe url="/api/audio/take.wav" />);
+    await waitFor(() => {
+      expect(view.getByTestId('resolved').textContent).toBe('blob:voicestudio/tunnel-1');
+    });
+    expect(fetchSpy).toHaveBeenCalledWith('/api/audio/take.wav', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nimi:revoked'));
+    });
+    expect(revokeSpy).toHaveBeenCalledWith('blob:voicestudio/tunnel-1');
+    expect(view.getByTestId('resolved').textContent).toBe('');
+
+    view.unmount();
+  });
+
+  it('retries automatically on reconnect after transient 503 without refetching once loaded', async () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const shell = createFakeShell('recovering');
+    fakeShell = shell;
+    URL.createObjectURL = vi.fn(() => 'blob:voicestudio/tunnel-recovered');
+    URL.revokeObjectURL = vi.fn();
+    const fetchSpy = vi
+      .spyOn(window, 'fetch')
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), { status: 200 }),
+      );
+
+    const onError = vi.fn();
+    const view = render(<Probe url="/api/audio/transient.wav" onError={onError} />);
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(view.getByTestId('resolved').textContent).toBe('');
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledTimes(1);
+    });
+    expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect(onError.mock.calls[0]?.[0]?.message).toContain('503');
+
+    // Reconnect event while still recovering must not retry prematurely.
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nimi:state-change'));
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Once runtime reconnects, hook retries automatically and resolves blob URL.
+    shell.snapshot.runtime.status = 'connected';
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nimi:state-change'));
+    });
+    await waitFor(() => {
+      expect(view.getByTestId('resolved').textContent).toBe('blob:voicestudio/tunnel-recovered');
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    // Subsequent state changes while already loaded must NOT trigger a 3rd fetch.
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nimi:state-change'));
+      shell.emit('nimi:scope-change');
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+  });
+
+  it('invokes onError on 404 tunnel fetch failure so players can stop loading or switch to fallbackSrc', async () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const onError = vi.fn();
+    vi.spyOn(window, 'fetch').mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
+
+    const view = render(<Probe url="/api/audio/missing.wav" onError={onError} />);
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalledTimes(1);
+    });
+    expect(onError.mock.calls[0]?.[0]?.message).toContain('404');
+    expect(view.getByTestId('resolved').textContent).toBe('');
+
+    view.unmount();
+  });
+});

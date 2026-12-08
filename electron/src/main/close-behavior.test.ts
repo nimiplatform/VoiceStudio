@@ -153,7 +153,9 @@ describe('recovery when the tray icon is missing', () => {
   it('never lets the hide handler swallow an explicit quit', () => {
     // before-quit starts the orderly quit, which marks quitPreparation before the
     // window's close event runs; the close handler then decides "quit", never "hide".
-    expect(source).toMatch(/app\.on\('before-quit'[\s\S]*?beginOrderlyQuit\(\)/);
+    expect(source).toMatch(/app\.on\('before-quit'[\s\S]*?event\.preventDefault\(\)[\s\S]*?beginOrderlyQuit\(\)/);
+    expect(source).toMatch(/function beginOrderlyQuit[\s\S]*?\.finally\(\(\) => \{[\s\S]*?quitting = true;[\s\S]*?app\.quit\(\);[\s\S]*?\}\);/);
+    expect(source).toMatch(/function tearDownNativeResources[\s\S]*?stopTunnel\(\)[\s\S]*?bridge\?\.unregister\(\)[\s\S]*?supervisor\?\.shutdown\(\)/);
     expect(source).toMatch(/quitRequested: sessionEnding \|\| quitPreparation !== null/);
     expect(source).toMatch(/win\.on\('session-end'[\s\S]*?sessionEnding = true/);
     expect(decide({ closeToTray: true, quitRequested: true })).toBe('quit');

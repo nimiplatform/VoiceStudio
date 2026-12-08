@@ -1,21 +1,46 @@
-import { expect, it, vi } from 'vitest';
-it('cannot rebind an old document and rejects both waiting and later work after scope loss', async () => {
+import { afterEach, expect, it, vi } from 'vitest';
+
+const mockShell = vi.hoisted(() => ({ scope: null as unknown }));
+
+vi.mock('@nimiplatform/app-shell', () => ({
+  getNimiShell: () => ({ scope: mockShell.scope }),
+}));
+
+afterEach(() => {
+  mockShell.scope = null;
+  vi.unstubAllGlobals();
   vi.resetModules();
+});
+
+it('treats desktop carrier as connected without waiting on a remote tunnel scope', async () => {
+  vi.stubGlobal('__NIMI_CARRIER__', 'desktop');
   const connection = await import('./web-connection');
-  const port = {
-    onmessage: null as null | ((event: { data: unknown }) => void),
-    start: vi.fn(),
-    close: vi.fn(),
-    postMessage: vi.fn(),
-  };
-  connection.bindWebWorkspace(port as unknown as MessagePort);
-  const pending = connection.webBusinessCall('workspace.write', { id: 'original' });
-  const observed = expect(pending).rejects.toThrow('ended');
-  expect(() => connection.bindWebWorkspace({} as MessagePort)).toThrow('already bound');
-  port.onmessage!({ data: { ended: true } });
-  await observed;
-  await expect(connection.webBusinessCall('workspace.write', { id: 'later' })).rejects.toThrow(
-    'unavailable',
-  );
-  expect(port.postMessage).toHaveBeenCalledTimes(1);
+  expect(connection.isWebWorkspace).toBe(false);
+  expect(connection.isAndroidWorkspace()).toBe(false);
+  expect(connection.workspaceConnected()).toBe(true);
+});
+
+it('tracks remote shell scope state and notifies subscribers on shell scope/state events', async () => {
+  vi.stubGlobal('__NIMI_CARRIER__', 'mobile');
+  const connection = await import('./web-connection');
+  expect(connection.isWebWorkspace).toBe(true);
+  expect(connection.isAndroidWorkspace()).toBe(true);
+  expect(connection.workspaceConnected()).toBe(false);
+
+  const listener = vi.fn();
+  const unsubscribe = connection.subscribeWorkspaceConnection(listener);
+
+  mockShell.scope = { client: {} };
+  window.dispatchEvent(new CustomEvent('nimi:scope-change'));
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(connection.workspaceConnected()).toBe(true);
+
+  mockShell.scope = null;
+  window.dispatchEvent(new CustomEvent('nimi:state-change'));
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(connection.workspaceConnected()).toBe(false);
+
+  unsubscribe();
+  window.dispatchEvent(new CustomEvent('nimi:scope-change'));
+  expect(listener).toHaveBeenCalledTimes(2);
 });

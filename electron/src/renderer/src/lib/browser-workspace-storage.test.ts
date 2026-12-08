@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 afterEach(() => {
-  history.replaceState(null, '', '/');
   localStorage.clear();
   vi.resetModules();
 });
@@ -14,8 +13,8 @@ it('preserves the exact native keys and old records', async () => {
   expect(localStorage.getItem('omni_transcriptions')).toBe('native');
 });
 it('fails closed before Web binding and rejects rebinding to another account', async () => {
-  history.replaceState(null, '', '/workspace.html');
   const store = await load();
+  store.setRemoteWorkspaceStorageMode(true);
   expect(() => store.workspaceLocalStorage.getItem('draft')).toThrow('not bound');
   store.bindBrowserWorkspaceStorage('a'.repeat(64));
   store.workspaceLocalStorage.setItem('draft', 'first account');
@@ -23,19 +22,21 @@ it('fails closed before Web binding and rejects rebinding to another account', a
   expect(store.workspaceLocalStorage.getItem('draft')).toBe('first account');
 });
 it('isolates accounts and target PCs while retaining the same caller’s saved drafts after reconnect', async () => {
-  history.replaceState(null, '', '/workspace.html');
   let store = await load();
+  store.setRemoteWorkspaceStorageMode(true);
   store.bindBrowserWorkspaceStorage('a'.repeat(64));
   store.workspaceLocalStorage.setItem('draft', 'retained draft');
   const firstDb = store.workspaceStorageKey('projects');
   vi.resetModules();
   store = await load();
+  store.setRemoteWorkspaceStorageMode(true);
   store.bindBrowserWorkspaceStorage('b'.repeat(64));
   expect(store.workspaceLocalStorage.getItem('draft')).toBeNull();
   expect(store.workspaceStorageKey('projects')).not.toBe(firstDb);
   store.workspaceLocalStorage.setItem('draft', 'second account');
   vi.resetModules();
   store = await load();
+  store.setRemoteWorkspaceStorageMode(true);
   store.bindBrowserWorkspaceStorage('a'.repeat(64));
   expect(store.workspaceLocalStorage.getItem('draft')).toBe('retained draft');
 });
