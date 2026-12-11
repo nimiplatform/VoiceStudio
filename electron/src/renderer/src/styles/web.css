@@ -7,20 +7,6 @@
   padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
   padding-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
 }
-.voicestudio-web-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid var(--border);
-}
-.voicestudio-web-bar-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 .voicestudio-web-content {
   flex: 1;
   min-height: 0;
@@ -37,10 +23,6 @@
   min-width: 0;
 }
 @media (max-width: 900px) {
-  .voicestudio-web-bar {
-    min-height: 3rem;
-    padding: 0.4rem 0.75rem;
-  }
   .voicestudio-web-notice {
     padding: 0.4rem 0.75rem;
     font-size: 0.75rem;

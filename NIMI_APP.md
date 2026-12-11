@@ -1,6 +1,6 @@
 # VoiceStudio
 
-Create reusable voice profiles, synthesize natural speech, produce multi-speaker stories and audiobooks, transcribe recordings, and dub video in one desktop audio workspace powered by Nimi.
+Create reusable voice profiles, synthesize natural speech, produce multi-speaker stories and audiobooks, transcribe recordings, and dub video in your desktop workspace.
 
 ## What you can do
 
@@ -11,7 +11,7 @@ Create reusable voice profiles, synthesize natural speech, produce multi-speaker
 
 ## Getting started
 
-1. Open VoiceStudio on your Windows PC and keep Nimi Home running. In **Settings → Models**, choose **Audio Transcribe** for recordings or **Audio Synthesize** for narration. You can also apply the models currently selected on this device.
+1. Open VoiceStudio on your Windows PC. Use the **Nimi** button at the edge of the window to choose a transcription model for recordings or a speech model for narration.
 2. Open **Transcribe**, choose **Upload audio** and select a recording. Review and edit the transcript, then export plain text. SRT export requires timestamps from the recognition model.
 3. To work in a connected browser, keep the desktop VoiceStudio workspace open. Sign in to the Web App with Nimi, then allow this browser source to use the VoiceStudio PC workspace in **Home → Integrations**. The connection control shows which PC is available.
 

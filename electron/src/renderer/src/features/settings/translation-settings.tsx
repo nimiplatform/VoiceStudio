@@ -33,7 +33,7 @@ export function useTranslationEngines() {
     enabled: status.stage === 'ready',
     queryKey: ['translation-engines'],
     queryFn: async () => {
-      const snapshot = await getNimiClient().aiConfig.get();
+      const snapshot = await getNimiClient().aiConfig.get({ slotId: 'text' });
       const selection = snapshot.effectiveSelections.find((item) => item.capabilityContract === 'text.generate');
       const ready = selection?.state === 'ready';
       return { active: 'nimi', sandboxed: true, engines: [{ id: 'nimi', display_name: 'Nimi',

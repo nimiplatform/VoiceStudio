@@ -285,11 +285,11 @@ export function SettingsPage() {
           <span className="text-muted-foreground">{t('nav.settings')}</span>
           <ChevronRightIcon aria-hidden="true" className="size-3.5 text-muted-foreground/60" />
           <h1 className="font-medium">
-            {isModels ? t('modelSettings.models') : title}
+            {title}
           </h1>
           {location.kind === 'section' && section === 'appearance' && <AppearanceResetButton />}
         </header>
-        <SettingsPageTitleContext.Provider value={isModels ? t('modelSettings.models') : title}>
+        <SettingsPageTitleContext.Provider value={title}>
           <SettingsContent
             fullBleed={isOpenApi || isLogs}
             key={
@@ -309,7 +309,7 @@ export function SettingsPage() {
             ) : isLogs ? (
               <LogSettings />
             ) : isModels ? (
-              <NimiSettings />
+              <NimiSettings family={modelFamily} />
             ) : section === 'appearance' ? (
               <AppearanceSettings />
             ) : (

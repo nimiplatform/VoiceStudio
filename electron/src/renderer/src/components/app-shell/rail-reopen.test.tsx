@@ -17,7 +17,6 @@ vi.mock('@/hooks/use-pane-resize', () => ({
   usePaneResize: () => ({ host: { current: null }, width: 200, separatorProps: {} }),
 }));
 vi.mock('./workspace-menu', () => ({ WorkspaceNavigation: () => null }));
-vi.mock('./status-bar', () => ({ StatusBar: () => null }));
 import { setWorkspace } from '@/lib/store/workspace';
 import { WorkspaceSidebar } from './workspace-sidebar';
 

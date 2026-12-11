@@ -6,6 +6,20 @@ import { useBackendStatus } from './use-backend-status';
 
 export type TtsReadinessBlocker = 'engine' | 'loading' | 'cloning' | null;
 
+function useModelReadiness(slotId: 'speech' | 'voice', enabled: boolean) {
+  const contract = slotId === 'speech' ? 'audio.synthesize' : 'voice.create';
+  return useQuery({
+    queryKey: ['nimi-ai-config', slotId],
+    enabled,
+    queryFn: async () => {
+      const { effectiveSelections } = await getNimiClient().aiConfig.get({ slotId });
+      return effectiveSelections.some(item => item.capabilityContract === contract && item.state === 'ready');
+    },
+    staleTime: 5000,
+    refetchInterval: 15000,
+  });
+}
+
 export function useTtsReadiness(
   operation?: 'tts' | 'longform' | 'audiobook' | 'batch' | 'dub',
   _requireLocal?: boolean,
@@ -14,20 +28,12 @@ export function useTtsReadiness(operation: string, _requireLocal?: boolean): Tts
 export function useTtsReadiness(operation = 'tts', _requireLocal = false): TtsReadinessBlocker {
   const backend = useBackendStatus();
   const connected = useSyncExternalStore(subscribeWorkspaceConnection, workspaceConnected);
-  const config = useQuery({
-    queryKey: ['nimi-ai-config'],
-    queryFn: () => getNimiClient().aiConfig.get(),
-    staleTime: 5000,
-    refetchInterval: 15000,
-  });
-  if (!connected || backend.stage !== 'ready' || config.isLoading) return 'loading';
-  const ready = new Set(
-    config.data?.effectiveSelections
-      .filter((item) => item.state === 'ready')
-      .map((item) => item.capabilityContract),
-  );
-  if (!ready.has('audio.synthesize')) return 'engine';
-  if (['clone', 'design', 'dub'].includes(operation) && !ready.has('voice.create')) return 'engine';
+  const enabled = connected && backend.stage === 'ready';
+  const needsVoice = ['clone', 'design', 'dub'].includes(operation);
+  const speech = useModelReadiness('speech', enabled);
+  const voice = useModelReadiness('voice', enabled && needsVoice);
+  if (!enabled || speech.isLoading || (needsVoice && voice.isLoading)) return 'loading';
+  if (!speech.data || (needsVoice && !voice.data)) return 'engine';
   return null;
 }
 

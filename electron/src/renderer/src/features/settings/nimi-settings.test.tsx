@@ -18,16 +18,18 @@ afterEach(() => {
   openModelDrawer.mockReset();
 });
 
-it('renders app-shell status pill, all five declared model pills, and opens the model drawer', () => {
-  const { container } = render(<NimiSettings />);
+it.each([
+  ['asr', 'transcribe'],
+  ['dictation', 'transcribe'],
+  ['diarisation', 'transcribe'],
+  ['tts', 'speech'],
+  ['translation', 'text'],
+  ['llm', 'text'],
+  [undefined, undefined],
+] as const)('opens the shell for the requested %s task', (family, slotId) => {
+  const { container } = render(<NimiSettings family={family} />);
 
-  expect(container.querySelector('nimi-status-pill')).toBeInTheDocument();
-
-  const pills = [...container.querySelectorAll('nimi-model-pill')].map((el) =>
-    el.getAttribute('slot-id'),
-  );
-  expect(pills).toEqual(['speech', 'transcribe', 'voice', 'text', 'separate']);
-
+  expect(container.querySelector('nimi-status-pill')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'nimi.configuration' }));
-  expect(openModelDrawer).toHaveBeenCalledWith('speech');
+  expect(openModelDrawer).toHaveBeenCalledWith(slotId);
 });

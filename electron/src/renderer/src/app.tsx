@@ -59,7 +59,6 @@ export function App() {
   useEffect(() => {
     const invalidateNimiState = () => {
       void queryClient.invalidateQueries({ queryKey: ['nimi-ai-config'] });
-      void queryClient.invalidateQueries({ queryKey: ['nimi-session'] });
       void queryClient.invalidateQueries({ queryKey: ['llm-skills'] });
       void queryClient.invalidateQueries({ queryKey: ['translation-engines'] });
     };

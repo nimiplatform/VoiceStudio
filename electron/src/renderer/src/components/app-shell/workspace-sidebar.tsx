@@ -11,7 +11,6 @@ import { MAC_TRAFFIC_LIGHTS_BAND } from '@shared/utils/windowChrome';
 import { useWorkspace } from '@/lib/store/workspace';
 import { useWorkspaceSidebarState } from './use-workspace-sidebar';
 import { WorkspaceNavigation } from './workspace-menu';
-import { StatusBar } from './status-bar';
 
 export function versionTranslationKey(development: boolean) {
   return development ? ('app.version_dev' as const) : ('app.version' as const);
@@ -93,7 +92,6 @@ export function WorkspaceSidebar() {
             </Button>
           </div>
           <WorkspaceNavigation compact />
-          {!mac && <StatusBar compact />}
           <div
             className={cn(
               // One centered column, like the navigation above it.
@@ -115,7 +113,6 @@ export function WorkspaceSidebar() {
                 data-motion="turn"
               />
             </Link>
-            {mac && <StatusBar compact inline />}
           </div>
         </aside>
       )}
@@ -178,50 +175,15 @@ export function WorkspaceSidebar() {
           <div className="min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">
             <WorkspaceNavigation />
           </div>
-          <div className="flex min-w-0 shrink-0 flex-col border-t border-border/50">
-            <StatusBar
-              footerLeading={
-                mac ? (
-                  <Link
-                    to="/settings"
-                    aria-label={t('nav.settings')}
-                    title={t('nav.settings')}
-                    className={cn(
-                      buttonVariants({ variant: 'ghost', size: 'sm' }),
-                      'workspace-nav-item h-7 min-w-0 shrink gap-1.5 px-2 text-xs',
-                    )}
-                  >
-                    <SettingsIcon
-                      className="workspace-nav-icon"
-                      data-tone="settings"
-                      data-motion="turn"
-                    />
-                    <span className="hidden min-w-0 truncate @[11rem]/engines:inline">
-                      {t('nav.settings')}
-                    </span>
-                  </Link>
-                ) : undefined
-              }
-            />
-            {!mac && (
-              <div className="flex items-center justify-between gap-2 border-t border-border/50 px-3 py-2">
-                <Link
-                  to="/settings"
-                  className={cn(
-                    buttonVariants({ variant: 'ghost', size: 'sm' }),
-                    'workspace-nav-item',
-                  )}
-                >
-                  <SettingsIcon
-                    className="workspace-nav-icon"
-                    data-tone="settings"
-                    data-motion="turn"
-                  />
-                  {t('nav.settings')}
-                </Link>
-              </div>
-            )}
-          </div>
+          <footer className="flex shrink-0 items-center border-t border-border/50 px-3 py-2">
+            <Link
+              to="/settings"
+              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'workspace-nav-item')}
+            >
+              <SettingsIcon className="workspace-nav-icon" data-tone="settings" data-motion="turn" />
+              {t('nav.settings')}
+            </Link>
+          </footer>
         </aside>
       )}
     </>

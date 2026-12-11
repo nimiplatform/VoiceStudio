@@ -152,16 +152,11 @@ export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
 
   return (
     <div className="voicestudio-web-shell">
-      <header className="voicestudio-web-bar">
-        <strong>{t('app.name')}</strong>
-        <div className="voicestudio-web-bar-actions">
-          <nimi-model-pill slot-id="speech" />
-          <nimi-status-pill variant="pill" align="end" />
-        </div>
-      </header>
-      <p className="voicestudio-web-notice">
-        {t(carrier === 'mobile' ? 'nimi.mobile_workspace' : 'nimi.web_workspace')}
-      </p>
+      {!AppComponent && (
+        <p className="voicestudio-web-notice" role="status">
+          {t(carrier === 'mobile' ? 'nimi.mobile_workspace' : 'nimi.web_workspace')}
+        </p>
+      )}
       <div className="voicestudio-web-content">
         {AppComponent ? <AppComponent /> : null}
       </div>

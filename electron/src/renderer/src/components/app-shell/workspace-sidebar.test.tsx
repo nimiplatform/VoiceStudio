@@ -35,11 +35,6 @@ vi.mock('./use-workspace-sidebar', () => ({
   useWorkspaceSidebarState: () => ({ ...host.state, setOpen: host.open }),
 }));
 vi.mock('./workspace-menu', () => ({ WorkspaceNavigation: () => <nav aria-label="nav-stub" /> }));
-vi.mock('./status-bar', () => ({
-  StatusBar: ({ footerLeading }: { footerLeading?: unknown }) => (
-    <footer aria-label="status-stub">{footerLeading as never}</footer>
-  ),
-}));
 import { WorkspaceSidebar, versionTranslationKey } from './workspace-sidebar';
 
 function show({ mac = false, compact = false } = {}) {
@@ -53,13 +48,13 @@ afterEach(() => {
 });
 
 describe('expanded sidebar', () => {
-  it('stacks navigation above status and carries no library', () => {
+  it('keeps the settings link after workspace navigation', () => {
     show();
-    const aside = document.querySelector('aside[aria-label="app.name"]')!;
-    const order = [...aside.querySelectorAll('[aria-label]')]
-      .map((node) => node.getAttribute('aria-label'))
-      .filter((label) => label === 'nav-stub' || label === 'status-stub');
-    expect(order).toEqual(['nav-stub', 'status-stub']);
+    const aside = document.querySelector<HTMLElement>('aside[aria-label="app.name"]')!;
+    const nav = within(aside).getByRole('navigation');
+    const link = within(aside).getByRole('link', { name: 'nav.settings' });
+    expect(link.getAttribute('href')).toBe('/settings');
+    expect(nav.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(aside.querySelector('[data-slot="library"]')).toBeNull();
   });
 
@@ -82,7 +77,7 @@ describe('expanded sidebar', () => {
     const { unmount } = show({ mac: true });
     const row = document.querySelector<HTMLElement>('[data-slot="titlebar-row"]')!;
     expect(row.style.paddingTop).toBe(`${MAC_TRAFFIC_LIGHTS_BAND}px`);
-    expect(within(screen.getByLabelText('status-stub')).getByText('nav.settings')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'nav.settings' }).getAttribute('href')).toBe('/settings');
     unmount();
     show();
     expect(
