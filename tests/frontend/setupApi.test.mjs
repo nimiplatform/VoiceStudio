@@ -153,11 +153,14 @@ test("an Intel Mac stops before syncing and names the remote-backend path (#3584
   assert.equal(ran, false);
 });
 
-test("root dev prepares the API before launch", () => {
+test("the Nimi desktop launcher keeps worker setup explicit", () => {
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
-  assert.equal(pkg.scripts["setup:api"], "node scripts/setup-api.mjs");
-  assert.equal(pkg.scripts.predev, "node scripts/prepare-dev.mjs");
+  assert.equal(pkg.scripts.dev, "nimi-app dev --shell electron");
+  assert.equal(pkg.scripts["setup:business"], "node scripts/setup-business.mjs");
+  assert.equal(pkg.scripts.predev, undefined);
+});
 
+test("the standalone development helper prepares its local API", () => {
   const calls = [];
   assert.equal(
     prepareDev({

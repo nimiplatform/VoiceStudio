@@ -157,7 +157,7 @@ published, and the repaired path in the installed release remains NOT-VERIFIED.
 
 ## Development
 
-The current package combination uses published App Tools 0.12.0, SDK 0.21.0, Kit/native 0.19.3 and Nimi Coding 0.6.5 with Electron 44. Kit 0.19 selects the formal Nimi Beta service; the earlier 0.18.1 source-development acceptance below remains historical. Kit/native 0.19.3 is published by its formal tag workflow; the installed Windows binding loads successfully. The lockfile pins registry resolutions, so this checkout no longer needs external Nimi tarballs. The accepted installed 0.5.4 artifact remains historical evidence for `dev-ecd93c916-voicestudio` (App Tools 0.7.0, SDK 0.14.0, Kit/native 0.10.0); it does not verify this new package combination. This checkout uses Node 24 and pnpm 10.34.5.
+Use Node 24.24.0 or later in the 24.x series and pnpm 10.34.9. The workspace installs published Nimi packages and Electron 45.7.0. Prepare the business worker before launching the app.
 
 ```powershell
 pnpm install --frozen-lockfile
