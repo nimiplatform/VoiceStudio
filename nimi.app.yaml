@@ -421,7 +421,7 @@ metadata:
             showcase_id: audiobook
       zh:
         tagline: 把录音转成文字，让脚本成为可以试听的旁白。
-        introduction_file: NIMI_APP.zh.md
+
         highlights:
           - id: transcription
             title: 把录音转成文字

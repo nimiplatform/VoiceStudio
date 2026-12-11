@@ -124,9 +124,15 @@ export class NimiJobs {
           if (audio.mimeType !== 'audio/wav') {
             throw new Error('The separation worker must provide WAV audio');
           }
-          let prepared = await this.services.ai.artifacts.upload({
+          const uploaded = await this.services.ai.artifacts.uploadStream({
+            body: this.audioBytes(audio),
             mimeType: 'audio/wav',
-            bytes: this.audioBytes(audio),
+            signal: controller.signal,
+          });
+          controller.signal.throwIfAborted();
+          let prepared = await this.services.ai.artifacts.upload({
+            source: { kind: 'artifact', artifactId: uploaded.artifactId },
+            mimeType: 'audio/wav',
             audioPreparation: { profile: 'canonical-pcm-v1' },
           });
           controller.signal.throwIfAborted();
@@ -381,9 +387,10 @@ export class NimiJobs {
           if (input.reference.uri) {
             ref = { httpsUrl: input.reference.uri };
           } else {
-            const uploaded = await this.services.ai.artifacts.upload({
+            const uploaded = await this.services.ai.artifacts.uploadStream({
               mimeType: normalizeAudioUploadMime(input.reference.mimeType),
-              bytes: this.audioBytes(input.reference as AudioInput),
+              body: this.audioBytes(input.reference as AudioInput),
+              signal,
             });
             signal.throwIfAborted();
             ref = { artifactId: uploaded.artifactId };
@@ -447,9 +454,10 @@ export class NimiJobs {
   }
 
   private async transcribe(input: AudioInput, signal: AbortSignal) {
-    const uploaded = await this.services.ai.artifacts.upload({
+    const uploaded = await this.services.ai.artifacts.uploadStream({
       mimeType: normalizeAudioUploadMime(input.mimeType),
-      bytes: this.audioBytes(input),
+      body: this.audioBytes(input),
+      signal,
     });
     signal.throwIfAborted();
     const result = await this.job(

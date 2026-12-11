@@ -10,11 +10,12 @@ describe('Nimi business artifact custody', () => {
   ])(
     'submits separation using canonical owned audio inputs and explicit slot (%i channels, %i Hz)',
     async (channels, rate) => {
+      const uploadStream = vi.fn(async (_input: { body: Uint8Array }) => ({ artifactId: 'raw-input' }));
       const upload = vi.fn(async (input) => ({
-        artifactId: input.source ? 'stereo-input' : 'prepared-input',
+        artifactId: input.source.artifactId === 'prepared-input' ? 'stereo-input' : 'prepared-input',
         audioInfo: {
-          channels: input.source ? 2 : channels,
-          sampleRateHz: input.source ? 44100 : rate,
+          channels: input.source.artifactId === 'prepared-input' ? 2 : channels,
+          sampleRateHz: input.source.artifactId === 'prepared-input' ? 44100 : rate,
           frameCount: rate,
           durationMs: 1000,
         },
@@ -22,7 +23,7 @@ describe('Nimi business artifact custody', () => {
       const submit = vi.fn(async () => ({ job: { jobId: 'separation-job' } }));
       const services = {
         ai: {
-          artifacts: { upload },
+          artifacts: { upload, uploadStream },
           scenarioJobs: {
             submit,
             get: async () => ({
@@ -52,8 +53,9 @@ describe('Nimi business artifact custody', () => {
         { base64: 'AQ==', mimeType: 'audio/wav' },
         new AbortController().signal,
       );
-      expect(Array.from(upload.mock.calls[0][0].bytes)).toEqual([1]);
+      expect(Array.from(uploadStream.mock.calls[0][0].body)).toEqual([1]);
       expect(upload.mock.calls[0][0]).toMatchObject({
+        source: { kind: 'artifact', artifactId: 'raw-input' },
         mimeType: 'audio/wav',
         audioPreparation: { profile: 'canonical-pcm-v1' },
       });
@@ -91,6 +93,7 @@ describe('Nimi business artifact custody', () => {
     const services = {
       ai: {
         artifacts: {
+          uploadStream: async () => ({ artifactId: 'raw-input' }),
           upload: async () => {
             controller.abort();
             return { artifactId: 'prepared-input', audioInfo: { channels: 2 } };
@@ -106,7 +109,7 @@ describe('Nimi business artifact custody', () => {
   });
 
   it('uploads audio bytes before submitting speech-transcribe with explicit transcribe slot', async () => {
-    const upload = vi.fn(async (_input: { mimeType: string; bytes: Uint8Array }) => ({
+    const upload = vi.fn(async (_input: { mimeType: string; body: Uint8Array }) => ({
       artifactId: 'asr-audio-1',
     }));
     const submit = vi.fn(async (_spec: unknown, _options?: unknown) => ({ job: { jobId: 'asr-job' } }));
@@ -114,7 +117,7 @@ describe('Nimi business artifact custody', () => {
       job: { status: 'completed', transcription: { text: 'hello world', language: 'en' } },
     }));
     const services = {
-      ai: { artifacts: { upload }, scenarioJobs: { submit, get, cancel: vi.fn() } },
+      ai: { artifacts: { uploadStream: upload }, scenarioJobs: { submit, get, cancel: vi.fn() } },
     } as unknown as RegisteredNimiElectronAppBridge['services'];
 
     const result = await new NimiJobs(services).run(
@@ -125,7 +128,7 @@ describe('Nimi business artifact custody', () => {
 
     expect(upload).toHaveBeenCalledTimes(1);
     expect(upload.mock.calls[0]?.[0].mimeType).toBe('audio/wav');
-    expect(Array.from(upload.mock.calls[0]?.[0].bytes ?? [])).toEqual([1, 2, 3]);
+    expect(Array.from(upload.mock.calls[0]?.[0].body ?? [])).toEqual([1, 2, 3]);
     expect(submit).toHaveBeenCalledWith(
       {
         type: 'speech-transcribe',
@@ -253,7 +256,7 @@ describe('Nimi business artifact custody', () => {
   });
 
   it('uploads local reference-audio bytes as an artifact when configuredFeatures declares input.audio', async () => {
-    const upload = vi.fn(async (_input: { mimeType: string; bytes: Uint8Array }) => ({
+    const upload = vi.fn(async (_input: { mimeType: string; body: Uint8Array }) => ({
       artifactId: 'ref-audio-1',
     }));
     const submit = vi.fn(async (spec: { type: string }, _options?: unknown) => ({
@@ -291,7 +294,7 @@ describe('Nimi business artifact custody', () => {
           ],
         })),
       },
-      ai: { artifacts: { upload }, scenarioJobs: { submit, get, cancel: vi.fn() } },
+      ai: { artifacts: { uploadStream: upload }, scenarioJobs: { submit, get, cancel: vi.fn() } },
       storage: {
         assets: {
           adoptArtifact: async () => ({ relativePath: 'audio.wav' }),
