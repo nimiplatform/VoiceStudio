@@ -2,6 +2,34 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RegisteredNimiElectronAppBridge } from '@nimiplatform/kit/shell/electron/main';
 import { NimiJobs } from './nimi-jobs';
 
+describe('VoiceStudio model availability', () => {
+  it('reads only the requested model and ignores unrelated capabilities in its snapshot', async () => {
+    const get = vi.fn(async ({ slotId }: { slotId: string }) => ({
+      effectiveSelections: [
+        { capabilityContract: 'audio.transcribe', state: slotId === 'transcribe' ? 'blocked' : 'ready', reasons: [] },
+        { capabilityContract: 'audio.synthesize', state: 'ready', reasons: [] },
+      ],
+    }));
+    const host = new NimiJobs({ aiConfig: { get } } as unknown as RegisteredNimiElectronAppBridge['services']);
+    const signal = new AbortController().signal;
+    const status = await host.run('status', { capabilities: ['audio.transcribe'] }, signal);
+    expect(get.mock.calls).toEqual([[{ slotId: 'transcribe' }]]);
+    expect(status).toMatchObject({
+      effectiveSelections: [{ capabilityContract: 'audio.transcribe', state: 'blocked' }],
+    });
+  });
+
+  it('does not borrow a global voice profile when the voice slot has none', async () => {
+    const get = vi.fn(async () => ({ effectiveSelections: [] }));
+    const host = new NimiJobs({ aiConfig: { get } } as unknown as RegisteredNimiElectronAppBridge['services']);
+    await expect(host.run('synthesize', {
+      text: 'Hello',
+      reference: { base64: 'AQ==', mimeType: 'audio/wav', text: 'Reference' },
+    }, new AbortController().signal)).rejects.toThrow(/reference-audio/);
+    expect(get.mock.calls).toEqual([[{ slotId: 'voice' }]]);
+  });
+});
+
 describe('Nimi business artifact custody', () => {
   it.each([
     [1, 24000],

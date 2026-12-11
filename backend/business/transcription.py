@@ -39,7 +39,7 @@ async def refine_text(text: str):
     configuration = get_refinement_config()
     if not text.strip() or not configuration.get('auto', True):
         return {}
-    status = await call('status', {})
+    status = await call('status', {'capabilities': ['text.generate']})
     if not any(item['capabilityContract'] == 'text.generate' and item['state'] == 'ready' for item in status['effectiveSelections']):
         return {'refinement_status': 'not-configured'}
     try:
@@ -57,7 +57,7 @@ async def refine_text(text: str):
 
 @router.get("/dictation/readiness")
 async def readiness():
-    status = await call("status", {})
+    status = await call('status', {'capabilities': ['audio.transcribe']})
     ready = any(item["capabilityContract"] == "audio.transcribe" and item["state"] == "ready"
                 for item in status["effectiveSelections"])
     return {"ready": ready}

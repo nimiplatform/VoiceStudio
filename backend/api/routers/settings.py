@@ -626,7 +626,7 @@ def _refinement_state():
     # panel can flag a configured-but-failing LLM (the real safety is the hard
     # refine timeout, which keeps a dead endpoint from ever stalling the final).
     from business.carrier import call_sync
-    status = call_sync('status', {})
+    status = call_sync('status', {'capabilities': ['text.generate']})
     cfg["llm_ready"] = any(item['capabilityContract'] == 'text.generate' and item['state'] == 'ready'
                            for item in status['effectiveSelections'])
     cfg["last_refine_status"] = get_last_refine_status()

@@ -103,7 +103,7 @@ def system_info():
 
 @app.get("/engines")
 async def engines():
-    snapshot = await carrier.call("status", {})
+    snapshot = await carrier.call('status', {'capabilities': ['audio.synthesize', 'audio.transcribe', 'text.generate']})
     choices = {item["capabilityContract"]: item for item in snapshot["effectiveSelections"]}
     result = {}
     for kind, contract in (("tts", "audio.synthesize"), ("asr", "audio.transcribe"), ("llm", "text.generate")):

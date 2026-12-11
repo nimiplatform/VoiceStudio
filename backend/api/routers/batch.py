@@ -222,6 +222,17 @@ def _batch_voice(voice_id: str | None) -> dict:
 
 # ── Endpoints ───────────────────────────────────────────────────────────
 
+async def _batch_models_ready(preserve_bg):
+    from business.carrier import call
+
+    required = ['audio.transcribe', 'audio.synthesize', 'voice.create', 'text.generate']
+    if preserve_bg:
+        required.append('audio.separate')
+    status = await call('status', {'capabilities': required})
+    ready = {item['capabilityContract'] for item in status['effectiveSelections'] if item['state'] == 'ready'}
+    return all(contract in ready for contract in required)
+
+
 @router.post("/batch/enqueue")
 async def enqueue_batch_job(
     video: UploadFile = File(...),
@@ -250,13 +261,7 @@ async def enqueue_batch_job(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    from business.carrier import call
-    status = await call('status', {})
-    ready = {item['capabilityContract'] for item in status['effectiveSelections'] if item['state'] == 'ready'}
-    required = {'audio.transcribe', 'audio.synthesize', 'voice.create', 'text.generate'}
-    if preserve_bg:
-        required.add('audio.separate')
-    if not required.issubset(ready):
+    if not await _batch_models_ready(preserve_bg):
         raise HTTPException(409, 'Configure the required speech, voice, translation and background-preservation capabilities in Nimi AI settings')
     provider = 'nimi'
 
@@ -353,13 +358,7 @@ async def retry_batch_job(job_id: str):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    from business.carrier import call
-    status = await call('status', {})
-    ready = {item['capabilityContract'] for item in status['effectiveSelections'] if item['state'] == 'ready'}
-    required = {'audio.transcribe', 'audio.synthesize', 'voice.create', 'text.generate'}
-    if job.get('preserve_bg'):
-        required.add('audio.separate')
-    if not required.issubset(ready):
+    if not await _batch_models_ready(job.get('preserve_bg')):
         raise HTTPException(409, 'Configure the required capabilities in Nimi AI settings')
 
     for key in (

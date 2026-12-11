@@ -7,8 +7,15 @@ import type {
   NimiLocalAppScenarioJobSpec,
 } from '@nimiplatform/sdk/app';
 
-export const VOICESTUDIO_AI_SLOTS = ['speech', 'transcribe', 'voice', 'text', 'separate'] as const;
-export type VoiceStudioAiSlotId = (typeof VOICESTUDIO_AI_SLOTS)[number];
+const slotByCapability = {
+  'audio.synthesize': 'speech',
+  'audio.transcribe': 'transcribe',
+  'voice.create': 'voice',
+  'text.generate': 'text',
+  'audio.separate': 'separate',
+} as const;
+type Capability = keyof typeof slotByCapability;
+type VoiceStudioAiSlotId = (typeof slotByCapability)[Capability];
 
 type Services = RegisteredNimiElectronAppBridge['services'];
 type SpeechInput = {
@@ -31,21 +38,6 @@ function normalizeAudioUploadMime(mimeType: string): AudioUploadMime {
   if (lower === 'audio/mpeg' || lower === 'audio/mp3') return 'audio/mpeg';
   if (lower === 'audio/flac' || lower === 'audio/x-flac') return 'audio/flac';
   throw new Error(`Unsupported audio upload MIME type: ${mimeType}`);
-}
-
-function mergeEffectiveSelections(
-  snapshots: readonly (readonly NimiAIConfigEffectiveSelection[])[],
-): NimiAIConfigEffectiveSelection[] {
-  const byContract = new Map<string, NimiAIConfigEffectiveSelection>();
-  for (const list of snapshots) {
-    for (const item of list) {
-      const existing = byContract.get(item.capabilityContract);
-      if (!existing || (existing.state !== 'ready' && item.state === 'ready')) {
-        byContract.set(item.capabilityContract, item);
-      }
-    }
-  }
-  return [...byContract.values()];
 }
 
 /** App business operations over the one protected Host. Never accepts routes or credentials. */
@@ -83,7 +75,14 @@ export class NimiJobs {
           return { ...(await this.artifact(audio.artifactId, controller.signal)), jobId };
         }
         case 'status': {
-          const selections = await this.readDeclaredEffectiveSelections();
+          const { capabilities } = input as { capabilities?: unknown };
+          if (!Array.isArray(capabilities) || !capabilities.length ||
+              !capabilities.every((item): item is Capability => typeof item === 'string' && Object.hasOwn(slotByCapability, item))) {
+            throw new Error('Invalid status request');
+          }
+          const selections = (await Promise.all(capabilities.map((item) => this.readSelection(item))))
+            .filter((item): item is NimiAIConfigEffectiveSelection => item !== undefined);
+          controller.signal.throwIfAborted();
           return {
             fingerprint: createHash('sha256').update(JSON.stringify(selections)).digest('hex'),
             effectiveSelections: selections.map(({ capabilityContract, state, reasons }) => ({
@@ -176,29 +175,9 @@ export class NimiJobs {
     }
   }
 
-  private async readDeclaredEffectiveSelections(): Promise<readonly NimiAIConfigEffectiveSelection[]> {
-    const snapshots = await Promise.all(
-      VOICESTUDIO_AI_SLOTS.map((slotId) =>
-        this.services.aiConfig
-          .get({ slotId })
-          .then((snap) => snap.effectiveSelections ?? [])
-          .catch(() => [] as readonly NimiAIConfigEffectiveSelection[]),
-      ),
-    );
-    const merged = mergeEffectiveSelections(snapshots);
-    if (merged.length > 0) return merged;
-    const fallback = await this.services.aiConfig.get();
-    return fallback.effectiveSelections ?? [];
-  }
-
-  private async readVoiceSlotSelections(): Promise<readonly NimiAIConfigEffectiveSelection[]> {
-    const voiceSnapshot = await this.services.aiConfig.get({ slotId: 'voice' });
-    const voiceSelections = voiceSnapshot.effectiveSelections ?? [];
-    if (voiceSelections.some((item) => item.capabilityContract === 'voice.create')) {
-      return voiceSelections;
-    }
-    const fallback = await this.services.aiConfig.get().catch(() => null);
-    return fallback?.effectiveSelections ?? voiceSelections;
+  private async readSelection(capability: Capability) {
+    const snapshot = await this.services.aiConfig.get({ slotId: slotByCapability[capability] });
+    return snapshot.effectiveSelections.find((entry) => entry.capabilityContract === capability);
   }
 
   private audioBytes(input: AudioInput): Uint8Array {
@@ -313,10 +292,10 @@ export class NimiJobs {
     let voiceId = input.voiceAssetId;
     if (voiceId && typeof voiceId !== 'string') throw new Error('Invalid saved Nimi voice identity');
     if (!voiceId && (input.reference || input.instruction?.trim())) {
-      const effectiveSelections = await this.readVoiceSlotSelections();
+      const selected = await this.readSelection('voice.create');
+      signal.throwIfAborted();
       let referenceText = input.reference?.text || '';
       if (input.reference) {
-        const selected = effectiveSelections.find((item) => item.capabilityContract === 'voice.create');
         const resource = selected?.resource;
         const capabilityProfile =
           (resource?.oneofKind === 'cloud'
@@ -375,7 +354,7 @@ export class NimiJobs {
             reference: input.reference,
             instruction: input.instruction,
             language: input.language,
-            selections: effectiveSelections,
+            selection: selected,
           }),
         )
         .digest('hex');

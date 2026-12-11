@@ -294,7 +294,7 @@ async def render_dub(job_id, req):
     if not language or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', language):
         raise ValueError('A target language is required')
     source, source_rate = sf.read(job.get('vocals_path') or job['audio_path'], dtype='float32', always_2d=True)
-    config = await call('status', {})
+    config = await call('status', {'capabilities': ['audio.synthesize', 'voice.create']})
     paths, natural, metadata, hashes, execution_hashes = [], [], [], {}, {}
     originals = {str(segment.get('id', index)): segment for index, segment in enumerate(job.get('segments', []))}
     for index, segment in enumerate(req.segments):

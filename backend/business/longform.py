@@ -28,7 +28,7 @@ async def render_chapter(chapter, *, default_voice, language, opts, voice_map, l
             voices[key] = voice
             fingerprints[key or ""] = {**voice, "reference_sha256":
                 hashlib.sha256(Path(voice["ref_audio"]).read_bytes()).hexdigest() if voice["ref_audio"] else None}
-    status = await call("status", {})
+    status = await call('status', {'capabilities': ['audio.synthesize', 'voice.create']})
     signature = {"chapter": asdict(chapter), "voices": fingerprints, "voice_map": voice_map,
                  "language": language, "lexicon": lexicon, "pronunciation": load_dict_for_request(language), "options": opts.to_manifest(),
                  "configuration": status["fingerprint"], "provenance": "nimi-wave-metadata-v1"}

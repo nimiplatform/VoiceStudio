@@ -541,8 +541,11 @@ def test_cancelled_queued_retry_runs_once_at_the_tail(monkeypatch):
             calls.append(job['filename'])
             if job['filename'] == 'a.mp4':
                 entered.set(); await release.wait()
-        async def status(*args, **kwargs):
-            return {'effectiveSelections':[{'capabilityContract':name,'state':'ready'} for name in ['audio.transcribe','audio.synthesize','voice.create','text.generate']]}
+        async def status(operation, request):
+            assert operation == 'status'
+            required = ['audio.transcribe', 'audio.synthesize', 'voice.create', 'text.generate']
+            assert request['capabilities'] == required
+            return {'effectiveSelections': [{'capabilityContract': name, 'state': 'ready'} for name in required]}
         monkeypatch.setattr(pipeline, 'run_batch', execute)
         monkeypatch.setattr(carrier, 'call', status)
         monkeypatch.setattr(batch, '_queue', None); monkeypatch.setattr(batch, '_worker_task', None)
