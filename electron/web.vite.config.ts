@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
   return {
     ...renderer,
     cacheDir: resolve(import.meta.dirname, 'node_modules/.vite-web'),
+    optimizeDeps: {
+      ...(renderer.optimizeDeps as Record<string, unknown>),
+      entries: ['src/main.web.tsx'],
+    },
     define: {
       ...webRendererDefine,
       __NIMI_CARRIER__: JSON.stringify('web'),

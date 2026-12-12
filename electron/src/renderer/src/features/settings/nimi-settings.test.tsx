@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const openModelDrawer = vi.hoisted(() => vi.fn());
+const openCenter = vi.hoisted(() => vi.fn());
 
 vi.mock('@nimiplatform/app-shell', () => ({
-  getNimiShell: () => ({ openModelDrawer }),
+  getNimiShell: () => ({ openCenter }),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -15,7 +15,7 @@ import { NimiSettings } from './nimi-settings';
 
 afterEach(() => {
   cleanup();
-  openModelDrawer.mockReset();
+  openCenter.mockReset();
 });
 
 it.each([
@@ -31,5 +31,7 @@ it.each([
 
   expect(container.querySelector('nimi-status-pill')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'nimi.configuration' }));
-  expect(openModelDrawer).toHaveBeenCalledWith(slotId);
+  expect(openCenter.mock.calls).toStrictEqual([
+    [slotId ? { section: 'models', slotId } : { section: 'models' }],
+  ]);
 });

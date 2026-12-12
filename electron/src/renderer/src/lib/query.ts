@@ -1,3 +1,4 @@
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/lib/api/client';
 
@@ -28,3 +29,32 @@ export const queryKeys = {
   engines: ['engines'] as const,
   systemInfo: ['system', 'info'] as const,
 };
+
+const readinessKeys = new Set<unknown>([
+  queryKeys.engines[0],
+  'nimi-ai-config',
+  'llm-skills',
+  'translation-engines',
+]);
+
+export function subscribeNimiReadiness() {
+  const refresh = () => {
+    // Reset also cancels a pending first read, which invalidation alone would reuse.
+    // A detached scope must not start a fresh read with the old credentials.
+    const queries = queryClient.getQueryCache().findAll({
+      predicate: ({ queryKey }) => readinessKeys.has(queryKey[0]),
+    });
+    for (const query of queries) query.reset();
+    if (getNimiShell()?.scope) {
+      void queryClient.refetchQueries({ type: 'active', predicate: (query) => queries.includes(query) });
+    }
+  };
+  window.addEventListener('nimi:scope-change', refresh);
+  window.addEventListener('nimi:slot-change', refresh);
+  window.addEventListener('nimi:revoked', refresh);
+  return () => {
+    window.removeEventListener('nimi:scope-change', refresh);
+    window.removeEventListener('nimi:slot-change', refresh);
+    window.removeEventListener('nimi:revoked', refresh);
+  };
+}

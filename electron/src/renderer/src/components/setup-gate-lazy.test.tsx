@@ -6,9 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 // bundle. A static import would evaluate the panel module when SetupGate loads;
 // the lazy split only evaluates it when the wizard is actually shown.
 const loaded = vi.hoisted(() => ({ panels: false }));
-vi.mock('@/features/settings/model-library', () => {
+vi.mock('@/features/settings/nimi-settings', () => {
   loaded.panels = true;
-  return { ModelLibrary: () => null, PerformanceModelPacks: () => null };
+  return { NimiSettings: () => null };
 });
 vi.mock('@/features/settings/system-preflight', () => ({
   SystemPreflight: () => <div>Preflight</div>,
@@ -17,7 +17,6 @@ vi.mock('@/features/settings/media-tools', () => ({
   SetupMediaEngine: () => null,
   MediaTools: () => null,
 }));
-vi.mock('@/features/settings/model-settings', () => ({ ModelSettings: () => null }));
 vi.mock('@/features/settings/mirror-settings', () => ({ MirrorSettings: () => null }));
 vi.mock('@/features/settings/privacy-settings', () => ({ PrivacySettings: () => null }));
 vi.mock('@/features/settings/shortcut-settings', () => ({ ShortcutSettings: () => null }));

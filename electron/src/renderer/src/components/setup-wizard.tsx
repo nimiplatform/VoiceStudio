@@ -1,5 +1,4 @@
-import { ModelLibrary, PerformanceModelPacks } from '@/features/settings/model-library';
-import { ModelStoreShownContext } from '@/features/settings/model-list/model-store-context';
+import { NimiSettings } from '@/features/settings/nimi-settings';
 import { AnalyticsConsent } from './analytics-consent';
 import { AccountConsent } from './account-consent';
 import { DiagnosticConsent } from './diagnostic-consent';
@@ -13,8 +12,6 @@ import type { PreflightReport } from '@shared/api/setup-types';
 import { SystemPreflight } from '@/features/settings/system-preflight';
 import { PermissionsSettings } from '@/features/settings/permissions-settings';
 import { SetupMediaEngine } from '@/features/settings/media-tools';
-import { ModelSettings } from '@/features/settings/model-settings';
-import { modelFamilies, type ModelFamily } from '@/features/settings/model-family';
 import { MirrorSettings } from '@/features/settings/mirror-settings';
 import { PrivacySettings } from '@/features/settings/privacy-settings';
 import { ShortcutSettings } from '@/features/settings/shortcut-settings';
@@ -32,7 +29,7 @@ export interface SetupStatus {
 }
 const steps = [
   { label: 'setup.system_check', icon: CpuIcon },
-  { label: 'models.pack_title', icon: AudioLinesIcon },
+  { label: 'modelSettings.models', icon: AudioLinesIcon },
   { label: 'settings.privacy', icon: ShieldCheckIcon },
   { label: 'setup.enter_studio', icon: SparklesIcon },
 ] as const;
@@ -51,7 +48,6 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
   const [dictationSetup, setDictationSetup] = useState(true);
   const advanced = step === 3 ? dictationSetup : setupAdvanced;
   const setAdvanced = step === 3 ? setDictationSetup : setSetupAdvanced;
-  const [family, setFamily] = useState<ModelFamily>('tts');
   const [consentRequired, setConsentRequired] = useState(true);
   const [accountChoiceRequired, setAccountChoiceRequired] = useState(false);
   const [enteringStudio, setEnteringStudio] = useState(false);
@@ -158,29 +154,7 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
               )}
               {step === 1 && (
                 <>
-                  <PerformanceModelPacks compact={!advanced} />
-                  {advanced && (
-                    <div className="space-y-4">
-                      <ModelLibrary />
-                      <div className="flex flex-wrap gap-1">
-                        {modelFamilies.map((value) => (
-                          <Button
-                            key={value}
-                            variant={family === value ? 'secondary' : 'ghost'}
-                            size="sm"
-                            onClick={() => setFamily(value)}
-                          >
-                            {t('engineSidebar.' + value)}
-                          </Button>
-                        ))}
-                      </div>
-                      {/* The store above lists every model; the family list
-                          adds engines and choices without repeating rows. */}
-                      <ModelStoreShownContext.Provider value>
-                        <ModelSettings family={family} />
-                      </ModelStoreShownContext.Provider>
-                    </div>
-                  )}
+                  <NimiSettings />
                   {Boolean(status.data?.missing?.length) && (
                     <p role="status" className="text-sm text-muted-foreground">
                       {t('setup.still_needed')}{' '}
@@ -242,13 +216,7 @@ export function SetupWizard({ onComplete }: { onComplete: () => void }) {
                 }
                 setEnteringStudio(true);
                 try {
-                  // The model job can mark setup ready just before its library
-                  // invalidations settle. Refresh both gates before handing off
-                  // so first sound never waits forever on stale "not installed" data.
-                  await Promise.all([
-                    queryClient.invalidateQueries({ queryKey: ['model-catalogue'] }),
-                    queryClient.invalidateQueries({ queryKey: ['engines'] }),
-                  ]);
+                  await queryClient.invalidateQueries({ queryKey: ['engines'] });
                   rememberSetupCompleted();
                   onComplete();
                   queueMicrotask(() => window.dispatchEvent(new Event(FIRST_SOUND_EVENT)));

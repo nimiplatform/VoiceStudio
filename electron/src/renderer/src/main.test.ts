@@ -40,5 +40,8 @@ it('installs the UUID fallback before application modules load and mounts the Ni
   expect(observed.ensureNimiShellMounted).toHaveBeenCalledWith(document);
   const bootstrap = document.getElementById('nimi-shell-bootstrap');
   expect(bootstrap).not.toBeNull();
-  expect(JSON.parse(bootstrap!.textContent ?? '{}').accessMode).toBe('auth-required');
+  expect(JSON.parse(bootstrap!.textContent ?? '{}')).toMatchObject({
+    accessMode: 'auth-required',
+    surfaceTone: 'auto',
+  });
 });

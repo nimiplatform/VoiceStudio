@@ -18,7 +18,7 @@ import {
   type TranscriptExportFormat,
 } from '@shared/utils/transcriptionFormat';
 import { RecordingInputs } from '@/components/recording-inputs';
-import { SetUpLink } from '@/components/engine-notice';
+import { NimiModelButton } from '../settings/nimi-settings';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -324,12 +324,7 @@ export function TranscriptionsPage() {
         <section className="flex min-w-0 flex-1 flex-col">
           <div className="border-b border-border/50 px-6 py-4">
             <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/20 p-2">
-              <Link
-                to="/settings/models"
-                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-              >
-                {t('nimi.configuration')}
-              </Link>
+              <NimiModelButton family="asr" inline />
               <Link
                 to="/settings/general"
                 className={buttonVariants({ variant: 'ghost', size: 'sm' })}
@@ -497,7 +492,7 @@ export function TranscriptionsPage() {
                                 : 'common.loading',
                           )}
                 </span>
-                {liveState.issue === 'model' && <SetUpLink family="dictation" />}
+                {liveState.issue === 'model' && <NimiModelButton family="dictation" inline />}
                 {liveState.stage === 'error' && liveState.text && (
                   <Button
                     variant="ghost"

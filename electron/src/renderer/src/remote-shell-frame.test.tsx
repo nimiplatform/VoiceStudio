@@ -25,7 +25,7 @@ vi.mock('./app', () => ({
   },
 }));
 
-import { RemoteShellFrame } from './remote-shell-frame';
+
 
 type FakeShell = {
   scope: { viewKey: string } | null;
@@ -79,7 +79,30 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     vi.restoreAllMocks();
   });
 
+  it('retains the web editor during a connection change and clears it on lost admission', async () => {
+    vi.resetModules();
+    const { RemoteShellFrame } = await import('./remote-shell-frame');
+    const shell = createFakeShell();
+    shell.snapshot.webView = { viewKey: 'approved' };
+    waitForNimiShellMock.mockResolvedValue(shell);
+    const view = render(<RemoteShellFrame carrier="web" />);
+    const editor = await view.findByTestId('private-app');
+    shell.scope = null;
+    await act(async () => shell.emit('nimi:scope-change'));
+    expect(view.getByTestId('private-app')).toBe(editor);
+    shell.scope = { viewKey: 'new-connection' };
+    await act(async () => shell.emit('nimi:scope-change'));
+    expect(view.getByTestId('private-app')).toBe(editor);
+    shell.snapshot.webView = null;
+    shell.scope = null;
+    await act(async () => shell.emit('nimi:state-change'));
+    expect(view.queryByTestId('private-app')).toBeNull();
+    view.unmount();
+  });
+
   it('unmounts mobile AppComponent on pause/revocation and never re-mounts on subsequent state changes', async () => {
+    vi.resetModules();
+    const { RemoteShellFrame } = await import('./remote-shell-frame');
     const shell = createFakeShell();
     waitForNimiShellMock.mockResolvedValue(shell);
 

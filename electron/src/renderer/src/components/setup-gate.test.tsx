@@ -17,13 +17,8 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/features/settings/system-preflight', () => ({
   SystemPreflight: () => <div>Preflight</div>,
 }));
-vi.mock('@/features/settings/model-library', () => ({
-  ModelLibrary: () => <div>Models</div>,
-  PerformanceModelPacks: () => <div>Model packs</div>,
-}));
-vi.mock('@/features/settings/model-settings', () => ({
-  ModelSettings: () => <div>Engine settings</div>,
-  modelFamilies: ['tts'],
+vi.mock('@/features/settings/nimi-settings', () => ({
+  NimiSettings: () => <div>Nimi Center</div>,
 }));
 vi.mock('@/features/settings/mirror-settings', () => ({ MirrorSettings: () => null }));
 vi.mock('@/features/settings/media-tools', () => ({
@@ -101,11 +96,7 @@ it('requires passing preflight and installed models before completion', async ()
     expect(screen.getByRole('button', { name: 'setup.continue_ok' })).toBeEnabled(),
   );
   fireEvent.click(screen.getByRole('button', { name: 'setup.continue_ok' }));
-  await screen.findByText('Model packs');
-  expect(screen.queryByText('Models')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'dub.advanced' }));
-  expect(screen.getByText('Models')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'dub.advanced' }));
+  await screen.findByText('Nimi Center');
   expect(screen.getByRole('button', { name: 'setup.continue_ok' })).toBeDisabled();
   mock.ready = true;
   await client.invalidateQueries({ queryKey: ['setup-status'] });
@@ -136,15 +127,15 @@ it('requires passing preflight and installed models before completion', async ()
   expect(screen.getByText('Shortcuts')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /demo.dictation_title/ }));
   expect(screen.queryByText('Shortcuts')).not.toBeInTheDocument();
-  let finishCatalogue!: () => void;
-  const catalogueReady = new Promise<void>((resolve) => {
-    finishCatalogue = resolve;
+  let finishEngines!: () => void;
+  const enginesReady = new Promise<void>((resolve) => {
+    finishEngines = resolve;
   });
   const invalidate = vi
     .spyOn(client, 'invalidateQueries')
     .mockImplementation((filters) =>
-      (filters?.queryKey as string[] | undefined)?.[0] === 'model-catalogue'
-        ? catalogueReady
+      (filters?.queryKey as string[] | undefined)?.[0] === 'engines'
+        ? enginesReady
         : Promise.resolve(),
     );
   const handoff = vi.fn();
@@ -155,10 +146,9 @@ it('requires passing preflight and installed models before completion', async ()
   );
   expect(screen.queryByText('Studio')).not.toBeInTheDocument();
   expect(handoff).not.toHaveBeenCalled();
-  finishCatalogue();
+  finishEngines();
   await screen.findByText('Studio');
   await waitFor(() => expect(handoff).toHaveBeenCalledOnce());
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['model-catalogue'] });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['engines'] });
   window.removeEventListener('voicestudio:first-sound', handoff);
 });
@@ -168,7 +158,7 @@ it('the privacy step also waits for the account choice when accounts are offered
   const client = mount();
   client.setQueryData(['setup-preflight'], { ok: true, checks: [] });
   fireEvent.click(await screen.findByRole('button', { name: 'setup.continue_ok' }));
-  await screen.findByText('Model packs');
+  await screen.findByText('Nimi Center');
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'setup.continue_ok' })).toBeEnabled(),
   );

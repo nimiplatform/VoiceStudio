@@ -6,7 +6,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { queryClient } from '@/lib/query';
+import { queryClient, subscribeNimiReadiness } from '@/lib/query';
 import { router } from './router';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { AnalyticsConsentBanner, AnalyticsRuntime } from '@/components/analytics-consent';
@@ -56,21 +56,7 @@ export function App() {
       })
       .catch(() => {});
   }, [t]);
-  useEffect(() => {
-    const invalidateNimiState = () => {
-      void queryClient.invalidateQueries({ queryKey: ['nimi-ai-config'] });
-      void queryClient.invalidateQueries({ queryKey: ['llm-skills'] });
-      void queryClient.invalidateQueries({ queryKey: ['translation-engines'] });
-    };
-    window.addEventListener('nimi:scope-change', invalidateNimiState);
-    window.addEventListener('nimi:slot-change', invalidateNimiState);
-    window.addEventListener('nimi:state-change', invalidateNimiState);
-    return () => {
-      window.removeEventListener('nimi:scope-change', invalidateNimiState);
-      window.removeEventListener('nimi:slot-change', invalidateNimiState);
-      window.removeEventListener('nimi:state-change', invalidateNimiState);
-    };
-  }, []);
+  useEffect(subscribeNimiReadiness, []);
   useEffect(() => {
     const app = getBridge()?.app;
     if (!app) return;

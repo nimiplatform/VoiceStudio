@@ -21,7 +21,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('sonner', () => ({ toast: mock.toast }));
 
-import { DiarisationSettings } from './model-settings';
+import { DiarisationSettings } from './model-list/diarisation-list';
 
 afterEach(() => {
   cleanup();
