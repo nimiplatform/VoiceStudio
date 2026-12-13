@@ -13,7 +13,7 @@ Create reusable voice profiles, synthesize natural speech, produce multi-speaker
 
 1. Open VoiceStudio on your Windows PC. Use the **Nimi** button at the edge of the window to choose a transcription model for recordings or a speech model for narration.
 2. Open **Transcribe**, choose **Upload audio** and select a recording. Review and edit the transcript, then export plain text. SRT export requires timestamps from the recognition model.
-3. To work in a connected browser, keep the desktop VoiceStudio workspace open. Sign in to the Web App with Nimi, then allow this browser source to use the VoiceStudio PC workspace in **Home → Integrations**. The connection control shows which PC is available.
+3. To work in a connected browser, keep the desktop VoiceStudio workspace open. Sign in with the same Nimi account in your browser. If Home asks for permission, allow access to that workspace. Open Nimi to check which PC is connected.
 
 Voice cloning and narration with custom voices require compatible **Voice Create** and **Audio Synthesize** models. Available languages, timings and voice controls depend on your selections. Use reference recordings with permission and identify synthetic audio when sharing it.
 
