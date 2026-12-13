@@ -33,6 +33,11 @@ _SKIP_DIRECTORIES = {
     ".git", "node_modules", "dist", "build", "__pycache__", ".venv", "venv",
     "target", ".specify", ".claude", ".pytest_cache",
 }
+# In source archives there is no Git index to exclude locally generated outputs.
+_GENERATED_ROOTS = {
+    ".nimi/local", "dist-electron", "dist-electron-package", "dist-web", "dist-mobile",
+    "android/app/src/main/assets", "android/capacitor-cordova-android-plugins", "android/.gradle",
+}
 _ALLOWED_PREFIXES = {
     "electron/src/renderer/src/i18n/": "The translation layer itself.",
     "docs/specs/": "Design specs quote localized product copy as examples.",
@@ -107,10 +112,32 @@ def _tracked_files() -> list[str]:
 
     files = []
     for root, dirs, names in os.walk(_ROOT):
-        dirs[:] = [name for name in dirs if name not in _SKIP_DIRECTORIES]
-        base = Path(root)
-        files.extend(str((base / name).relative_to(_ROOT)) for name in names)
+        base = Path(root).relative_to(_ROOT)
+        dirs[:] = [
+            name for name in dirs
+            if name not in _SKIP_DIRECTORIES and (base / name).as_posix() not in _GENERATED_ROOTS
+        ]
+        files.extend(
+            (base / name).as_posix() for name in names
+            if name != ".env" and not name.startswith(".env.")
+        )
     return files
+
+
+def test_source_archive_uses_repo_paths_and_skips_generated_files(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "_ROOT", tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, b""))
+    catalog = "electron/src/renderer/src/i18n/locales/zh-CN.json"
+    source = "electron/src/renderer/src/features/view.ts"
+    for name in (catalog, source, ".nimi/local/python/package.py", "dist-web/assets/index.js",
+                 "dist-mobile/assets/index.js", "dist-electron/main.js", "dist-electron-package/app.js"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("中文", encoding="utf-8")
+
+    assert set(_tracked_files()) == {catalog, source}
+    assert _is_allowed(catalog)
+    assert not _is_allowed(source)
 
 
 def test_no_hardcoded_cjk_outside_locales():
