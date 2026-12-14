@@ -44,3 +44,5 @@ mobile/native/ios/patches/*.patch text eol=lf
 
 # Vendored wheels are hash-pinned in uv.lock: never rewrite line endings.
 *.whl binary
+NIMI_APP.*.md text eol=lf
+NIMI_RELEASE_NOTES.md text eol=lf

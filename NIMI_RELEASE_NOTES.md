@@ -1,3 +1,9 @@
+# VoiceStudio 0.5.11 for Nimi
+
+- Choose models for transcription, dictation and voice tools in Nimi Center.
+- Refresh engine status when a selection changes.
+- Connect the Web client to the same Nimi account and PC workspace.
+
 # VoiceStudio 0.5.9 for Nimi
 
 Windows x86_64 edition using published Nimi SDK 0.21 and Kit/native 0.19.3.
