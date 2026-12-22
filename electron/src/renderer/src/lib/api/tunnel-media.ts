@@ -1,14 +1,5 @@
-import { getNimiShell, type NimiScopeChangeReason } from '@nimiplatform/app-shell';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { useEffect, useRef, useState } from 'react';
-
-const REVOCATION_REASON_CODES = new Set([
-  'RUNTIME_CLIENT_SOURCE_PAUSED',
-  'RUNTIME_CLIENT_NOT_ADMITTED',
-  'SOURCE_NOT_ALLOWED',
-  'RUNTIME_CLIENT_CONTEXT_INVALID',
-  'PRIMARY_RUNTIME_BINDING_CHANGED',
-  'RUNTIME_CLIENT_SOURCE_CHANGED',
-]);
 
 export interface UseTunnelMediaUrlOptions {
   onError?: (error: Error) => void;
@@ -48,9 +39,15 @@ export function useTunnelMediaUrl(
       return;
     }
 
-    let cancelled = false;
-    let revoked = false;
-    let failed = false;
+    const shell = getNimiShell();
+    const initial = shell?.snapshot;
+    if (!initial?.view || initial.revoked || initial.identity.status !== 'signed-in') {
+      setResolved(null);
+      return;
+    }
+    const identityKey = initial.identity.viewKey;
+    const webViewKey = __NIMI_CARRIER__ === 'web' ? initial.view.viewKey : null;
+    let retryOnReconnect = !initial.view.scope;
     let activeObjectUrl: string | null = null;
     const controller = new AbortController();
 
@@ -62,49 +59,25 @@ export function useTunnelMediaUrl(
     };
 
     const onRevoked = () => {
-      revoked = true;
-      cancelled = true;
-      failed = false;
       controller.abort();
       revoke();
       setResolved(null);
     };
 
-    const onReconnect = (event: Event) => {
-      const detail = (event as CustomEvent<{ reason?: NimiScopeChangeReason } | undefined>).detail;
-      const snapshot = getNimiShell()?.snapshot;
-      const reasonCode = snapshot?.issue?.reasonCode ?? '';
-      if (
-        snapshot?.pendingRevocation ||
-        REVOCATION_REASON_CODES.has(reasonCode) ||
-        detail?.reason === 'revoked'
-      ) {
+    const onReconnect = () => {
+      const snapshot = shell?.snapshot;
+      if (!snapshot || snapshot.revoked ||
+          snapshot.identity.status !== 'signed-in' || snapshot.identity.viewKey !== identityKey ||
+          (webViewKey != null && webViewKey !== snapshot.view?.viewKey) ||
+          (snapshot.runtime.status === 'disconnected' && snapshot.runtime.reason)) {
         onRevoked();
         return;
       }
-      const runtimeReason =
-        snapshot?.runtime?.status === 'disconnected' ? snapshot.runtime.reason : undefined;
-      if (
-        snapshot?.identity?.status === 'signed-out' ||
-        runtimeReason === 'signed-out' ||
-        runtimeReason === 'manual-disconnect' ||
-        detail?.reason === 'signed-out' ||
-        detail?.reason === 'manual-disconnect'
-      ) {
-        cancelled = true;
-        failed = false;
-        controller.abort();
-        revoke();
-        setResolved(null);
-        return;
-      }
-      if (cancelled || revoked || activeObjectUrl || !failed) return;
-      if (snapshot?.runtime?.status !== 'connected') return;
-      failed = false;
+      if (controller.signal.aborted || activeObjectUrl || !retryOnReconnect || !snapshot.view?.scope) return;
+      retryOnReconnect = false;
       setRetryNonce((value) => value + 1);
     };
 
-    const shell = getNimiShell();
     window.addEventListener('nimi:revoked', onRevoked);
     window.addEventListener('nimi:state-change', onReconnect);
     window.addEventListener('nimi:scope-change', onReconnect);
@@ -114,7 +87,7 @@ export function useTunnelMediaUrl(
 
     setResolved(null);
 
-    void window
+    if (!retryOnReconnect) void window
       .fetch(url, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) {
@@ -123,20 +96,19 @@ export function useTunnelMediaUrl(
         return response.blob();
       })
       .then((blob) => {
-        if (cancelled || revoked || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
         activeObjectUrl = URL.createObjectURL(blob);
         setResolved({ source: url, objectUrl: activeObjectUrl });
       })
       .catch((err: unknown) => {
-        if (!cancelled && !revoked && !controller.signal.aborted) {
-          failed = true;
+        if (!controller.signal.aborted) {
+          retryOnReconnect = true;
           setResolved(null);
           onErrorRef.current?.(err instanceof Error ? err : new Error(String(err)));
         }
       });
 
     return () => {
-      cancelled = true;
       controller.abort();
       window.removeEventListener('nimi:revoked', onRevoked);
       window.removeEventListener('nimi:state-change', onReconnect);

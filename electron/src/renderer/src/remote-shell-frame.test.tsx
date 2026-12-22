@@ -54,7 +54,8 @@ type FakeShell = {
     runtime: { status: string; reason?: 'manual-disconnect' | 'signed-out' };
     pendingRevocation: boolean;
     issue: { area: 'identity' | 'runtime'; message: string; reasonCode: string } | null;
-    webView: { viewKey: string } | null;
+    revoked: boolean;
+    view: { viewKey: string; scope: { viewKey: string } | null } | null;
   };
   addEventListener: (name: string, fn: EventListener) => void;
   removeEventListener: (name: string, fn: EventListener) => void;
@@ -70,7 +71,8 @@ function createFakeShell(): FakeShell {
       runtime: { status: 'connected' },
       pendingRevocation: false,
       issue: null,
-      webView: null,
+      revoked: false,
+      view: { viewKey: 'connection-1', scope: { viewKey: 'connection-1' } },
     },
     addEventListener(name, fn) {
       if (!listeners.has(name)) listeners.set(name, new Set());
@@ -103,38 +105,40 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     vi.restoreAllMocks();
   });
 
-  it('resolves unified stable viewKey without mixing scope/webView/identity namespaces', async () => {
+  it('does not mount a revoked editor on startup or open a retained view without a first connection', async () => {
     vi.resetModules();
-    const { resolveStableViewKey } = await import('./remote-shell-frame');
+    const { RemoteShellFrame } = await import('./remote-shell-frame');
     const shell = createFakeShell();
-
-    // Desktop / mobile (webView === null): consistent across scope-change detail and same-tick state-change.
-    expect(resolveStableViewKey(shell as never, 'connection-1')).toBe('connection-1');
-    expect(resolveStableViewKey(shell as never)).toBe('connection-1');
-
-    // Web (webView !== null): always prefers webView over connection-* and never reads identity-*.
-    shell.snapshot.webView = { viewKey: 'web-1-1' };
-    expect(resolveStableViewKey(shell as never, 'web-1-1')).toBe('web-1-1');
-    expect(resolveStableViewKey(shell as never)).toBe('web-1-1');
-
-    // Detached scope + no webView: returns null (never falls back to identity-*).
-    shell.snapshot.webView = null;
+    shell.snapshot.revoked = true;
+    shell.snapshot.view = null;
+    waitForNimiShellMock.mockResolvedValue(shell);
+    const view = render(<RemoteShellFrame carrier="mobile" />);
+    await act(async () => { await Promise.resolve(); });
+    expect(appMountSpy).not.toHaveBeenCalled();
+    shell.snapshot.revoked = false;
+    shell.snapshot.view = null;
     shell.scope = null;
-    expect(resolveStableViewKey(shell as never, null)).toBeNull();
-    expect(resolveStableViewKey(shell as never)).toBeNull();
+    await act(async () => shell.emit('nimi:state-change'));
+    expect(view.queryByTestId('private-app')).toBeNull();
+    shell.scope = { viewKey: 'connection-2' };
+    shell.snapshot.view = { viewKey: 'connection-2', scope: shell.scope };
+    await act(async () => shell.emit('nimi:state-change'));
+    await view.findByTestId('private-app');
+    view.unmount();
   });
 
   it('retains the web editor during a connection change and clears it on lost admission', async () => {
     vi.resetModules();
     const { RemoteShellFrame } = await import('./remote-shell-frame');
     const shell = createFakeShell();
-    shell.snapshot.webView = { viewKey: 'web-1-1' };
+    shell.snapshot.view = { viewKey: 'web-1-1', scope: shell.scope };
     waitForNimiShellMock.mockResolvedValue(shell);
     const view = render(<RemoteShellFrame carrier="web" />);
     const editor = await view.findByTestId('private-app');
 
     // Transient disconnect keeps mounted editor intact.
     shell.scope = null;
+    shell.snapshot.view = { viewKey: 'web-1-1', scope: null };
     shell.snapshot.runtime = { status: 'recovering' };
     await act(async () => {
       shell.emit('nimi:scope-change', {
@@ -149,6 +153,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Reconnect under new connection-* viewKey keeps the same web-1-1 view intact.
     shell.scope = { viewKey: 'connection-2' };
+    shell.snapshot.view = { viewKey: 'web-1-1', scope: shell.scope };
     shell.snapshot.runtime = { status: 'connected' };
     await act(async () => {
       shell.emit('nimi:scope-change', {
@@ -161,9 +166,16 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     });
     expect(view.getByTestId('private-app')).toBe(editor);
 
+    // A new Web admission must not reuse local component state, even if
+    // the account stays signed in and both snapshots arrive in the same tick.
+    shell.scope = { viewKey: 'connection-3' };
+    shell.snapshot.view = { viewKey: 'web-1-3', scope: shell.scope };
+    await act(async () => shell.emit('nimi:state-change'));
+    expect(await view.findByTestId('private-app')).not.toBe(editor);
+
     // Lost admission unmounts editor and disposes playback + private caches.
-    shell.snapshot.webView = null;
     shell.scope = null;
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'disconnected' };
     await act(async () => shell.emit('nimi:state-change'));
     expect(view.queryByTestId('private-app')).toBeNull();
@@ -188,7 +200,9 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Source paused on PC: runtime drops scope, issue reports RUNTIME_CLIENT_SOURCE_PAUSED.
     shell.scope = null;
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'unavailable' };
+    shell.snapshot.revoked = true;
     shell.snapshot.issue = {
       area: 'runtime',
       message: 'Connection paused on your PC',
@@ -223,6 +237,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Explicit signed-out via nimi:state-change ONLY once pendingRevocation clears releases latch and wipes state.
     clearQueryClientMock.mockClear();
+    shell.snapshot.revoked = false;
     shell.snapshot.pendingRevocation = false;
     await act(async () => {
       shell.emit('nimi:state-change');
@@ -239,6 +254,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     };
     shell.snapshot.runtime = { status: 'connected' };
     shell.scope = { viewKey: 'connection-2' };
+    shell.snapshot.view = { viewKey: shell.scope.viewKey, scope: shell.scope };
     await act(async () => {
       shell.emit('nimi:scope-change', {
         scope: shell.scope,
@@ -266,6 +282,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Mobile background suspend: session-changed with disconnected runtime, no reason, no issue.
     shell.scope = null;
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'disconnected' };
     await act(async () => {
       shell.emit('nimi:scope-change', {
@@ -280,6 +297,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Mobile foreground resume with new connection-2 keeps the exact same editor instance mounted.
     shell.scope = { viewKey: 'connection-2' };
+    shell.snapshot.view = { viewKey: shell.scope.viewKey, scope: shell.scope };
     shell.snapshot.runtime = { status: 'connected' };
     await act(async () => {
       shell.emit('nimi:scope-change', {
@@ -294,6 +312,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
 
     // Manual disconnect immediately retires mobile workspace.
     shell.scope = null;
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'disconnected', reason: 'manual-disconnect' };
     await act(async () => {
       shell.emit('nimi:scope-change', {
@@ -324,6 +343,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     };
     shell.snapshot.runtime = { status: 'connected' };
     shell.scope = { viewKey: 'connection-3' };
+    shell.snapshot.view = { viewKey: shell.scope.viewKey, scope: shell.scope };
     await act(async () => {
       shell.emit('nimi:scope-change', {
         scope: shell.scope,
@@ -338,6 +358,7 @@ describe('RemoteShellFrame mobile paused/revoked guard', () => {
     });
 
     shell.scope = null;
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'unavailable' };
     shell.snapshot.issue = {
       area: 'runtime',

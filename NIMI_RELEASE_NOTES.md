@@ -1,3 +1,7 @@
+# VoiceStudio 0.5.12 for Nimi
+
+- Media requests started before a workspace is available cannot carry over to the next account. Media from an expired session stops loading.
+
 # VoiceStudio 0.5.11 for Nimi
 
 - Choose models for transcription, dictation and voice tools in Nimi Center.

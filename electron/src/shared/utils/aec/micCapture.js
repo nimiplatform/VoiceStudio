@@ -3,10 +3,13 @@
 // AudioWorklet that emits fixed-size Float32 frames; the caller converts,
 // tags, streams, or WAV-encodes them.
 
-const resolveWorkletUrl = () =>
-  typeof location !== 'undefined' && /^https?:$/u.test(location.protocol)
+export function resolveWorkletUrl() {
+  const release = import.meta.env?.NIMI_WEB_RELEASE_PATH;
+  if (release) return release + '/aec-worklet.js';
+  return typeof location !== 'undefined' && /^https?:$/u.test(location.protocol)
     ? new URL('./aec-worklet.js', location.href).pathname
     : '/aec-worklet.js';
+}
 
 // Anti-alias filtering for the decimation below. resampleInterleavedFrame
 // picks samples by linear interpolation, which is not a low-pass: taking a

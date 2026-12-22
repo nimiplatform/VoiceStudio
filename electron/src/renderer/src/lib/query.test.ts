@@ -2,7 +2,7 @@ import { QueryObserver } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { queryClient, queryKeys, subscribeNimiReadiness } from './query';
 
-const shell = vi.hoisted(() => ({ scope: {} as object | null }));
+const shell = vi.hoisted(() => ({ snapshot: { revoked: false, view: { scope: {} as object | null } } }));
 vi.mock('@nimiplatform/app-shell', () => ({ getNimiShell: () => shell }));
 
 it('pauses interval polling while the window is hidden', () => {
@@ -28,10 +28,14 @@ it('rechecks ready engines on a model change and discards the old connection’s
     window.dispatchEvent(new Event('nimi:slot-change'));
     expect(read).toHaveBeenCalledTimes(2);
     expect(observer.getCurrentResult().data).toBeUndefined();
-    shell.scope = null;
+    shell.snapshot.view.scope = null;
     window.dispatchEvent(new Event('nimi:scope-change'));
     expect(read).toHaveBeenCalledTimes(2);
-    shell.scope = {};
+    shell.snapshot.revoked = true;
+    window.dispatchEvent(new Event('nimi:revoked'));
+    expect(read).toHaveBeenCalledTimes(2);
+    shell.snapshot.revoked = false;
+    shell.snapshot.view.scope = {};
     window.dispatchEvent(new Event('nimi:scope-change'));
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(false));
     finish(true);

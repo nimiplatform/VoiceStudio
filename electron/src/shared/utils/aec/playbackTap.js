@@ -12,12 +12,7 @@
 // the player never silences playback.
 
 import { publishFarEnd } from './farEndBus';
-import { buildAntiAliasChain, resampleInterleavedFrame } from './micCapture';
-
-const resolveWorkletUrl = () =>
-  typeof location !== 'undefined' && /^https?:$/u.test(location.protocol)
-    ? new URL('./aec-worklet.js', location.href).pathname
-    : '/aec-worklet.js';
+import { buildAntiAliasChain, resampleInterleavedFrame, resolveWorkletUrl } from './micCapture';
 
 // element → { ctx, src } so we never double-tap or double-source an element.
 const tapped = new WeakMap();

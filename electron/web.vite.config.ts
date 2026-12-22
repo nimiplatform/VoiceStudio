@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, posix, relative, resolve } from 'node:path';
+import { defineConfig, loadEnv, normalizePath, type Plugin } from 'vite';
 import { nimiAppVitePlugin } from '@nimiplatform/app-tools/vite';
 import existing from './electron.vite.config';
 
@@ -9,6 +9,37 @@ const { server: _nativeServer, ...renderer } = (existing as { renderer: Record<s
   .renderer;
 const { __NIMI_APP_SHELL_BOOTSTRAP__: _desktopBootstrap, ...webRendererDefine } =
   (renderer.define as Record<string, unknown>) ?? {};
+
+function hostedPublicAssets(): Plugin {
+  let publicDir: string;
+  let releasePath: string;
+  return {
+    name: 'hosted-public-assets',
+    config(config) {
+      // App Tools sets the versioned assets directory in its pre-config hook.
+      releasePath = posix.dirname(config.build!.assetsDir!);
+      return {
+        build: { copyPublicDir: false },
+        define: { 'import.meta.env.NIMI_WEB_RELEASE_PATH': JSON.stringify('/' + releasePath) },
+      };
+    },
+    configResolved(config) {
+      publicDir = config.publicDir;
+    },
+    transformIndexHtml(html) {
+      return html.replace('src="/early-error-capture.js"', 'src="/' + releasePath + '/early-error-capture.js"');
+    },
+    generateBundle() {
+      for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const file = resolve(entry.parentPath, entry.name);
+        const name = normalizePath(relative(publicDir, file));
+        const fileName = /\.(?:[cm]?js|css|wasm)$/iu.test(name) ? releasePath + '/' + name : name;
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(file) });
+      }
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => {
   const rawEnv = { ...loadEnv(mode, repoRoot, ''), ...process.env };
@@ -36,7 +67,8 @@ export default defineConfig(({ mode }) => {
       __NIMI_CARRIER__: JSON.stringify('web'),
     },
     plugins: [
-      ...(renderer.plugins as Plugin[]),
+      ...(renderer.plugins as Plugin[]).filter((plugin) => !isRelease || plugin.name !== 'renderer-boot-script'),
+      isRelease && hostedPublicAssets(),
       {
         name: 'voicestudio-web-entry',
         transformIndexHtml: {

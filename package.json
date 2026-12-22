@@ -1,6 +1,6 @@
 {
   "name": "omnivoice-studio-monorepo",
-  "version": "0.5.11",
+  "version": "0.5.12",
   "license": "AGPL-3.0-only",
   "private": true,
   "engines": {
@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
@@ -58,9 +58,9 @@
   "main": "dist-electron/main.js",
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
-    "@nimiplatform/app-shell": "^0.27.0",
+    "@nimiplatform/app-shell": "^0.28.0",
     "@nimiplatform/kit": "^0.27.0",
-    "@nimiplatform/sdk": "^0.27.0",
+    "@nimiplatform/sdk": "^0.27.1",
     "word-extractor": "1.0.4",
     "@capacitor/android": "8.6.0",
     "@capacitor/core": "8.6.0",

@@ -2,7 +2,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type FakeShell = {
-  snapshot: { runtime: { status: string } };
+  snapshot: { identity: { status: string; viewKey?: string }; runtime: { status: string; reason?: string }; revoked: boolean; view: { viewKey: string; scope: object | null } | null };
   addEventListener: (name: string, fn: EventListener) => void;
   removeEventListener: (name: string, fn: EventListener) => void;
   emit: (name: string) => void;
@@ -19,7 +19,7 @@ import { useTunnelMediaUrl } from './tunnel-media';
 function createFakeShell(status: string): FakeShell {
   const listeners = new Map<string, Set<EventListener>>();
   return {
-    snapshot: { runtime: { status } },
+    snapshot: { identity: { status: 'signed-in', viewKey: 'identity-1' }, runtime: { status }, revoked: false, view: { viewKey: 'web-1', scope: status === 'connected' ? {} : null } },
     addEventListener(name, fn) {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name)!.add(fn);
@@ -46,7 +46,7 @@ describe('useTunnelMediaUrl', () => {
 
   beforeEach(() => {
     vi.stubGlobal('__NIMI_CARRIER__', 'desktop');
-    fakeShell = null;
+    fakeShell = createFakeShell('connected');
   });
 
   afterEach(() => {
@@ -72,6 +72,31 @@ describe('useTunnelMediaUrl', () => {
       view.unmount();
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not request private media when the initial snapshot is already revoked', () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    fakeShell = createFakeShell('unavailable');
+    fakeShell.snapshot.revoked = true;
+    fakeShell.snapshot.view = null;
+    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValue(new Response(''));
+    const view = render(<Probe url="/api/audio/private.wav" />);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('does not carry a detached media request forward to a later admission', () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const shell = createFakeShell('disconnected');
+    fakeShell = shell;
+    shell.snapshot.view = null;
+    const fetchSpy = vi.spyOn(window, 'fetch').mockResolvedValue(new Response(''));
+    const view = render(<Probe url="/api/audio/previous-workspace.wav" />);
+    shell.snapshot.runtime.status = 'connected';
+    shell.snapshot.view = { viewKey: 'another-workspace', scope: {} };
+    act(() => shell.emit('nimi:state-change'));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    view.unmount();
   });
 
   it('fetches /api/* media via window.fetch on web carrier and revokes blob URL on unmount and nimi:revoked', async () => {
@@ -101,7 +126,7 @@ describe('useTunnelMediaUrl', () => {
 
   it('retries automatically on reconnect after transient 503 without refetching once loaded', async () => {
     vi.stubGlobal('__NIMI_CARRIER__', 'web');
-    const shell = createFakeShell('recovering');
+    const shell = createFakeShell('connected');
     fakeShell = shell;
     URL.createObjectURL = vi.fn(() => 'blob:voicestudio/tunnel-recovered');
     URL.revokeObjectURL = vi.fn();
@@ -124,6 +149,8 @@ describe('useTunnelMediaUrl', () => {
     expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
     expect(onError.mock.calls[0]?.[0]?.message).toContain('503');
 
+    shell.snapshot.runtime.status = 'recovering';
+    shell.snapshot.view = { viewKey: 'web-1', scope: null };
     // Reconnect event while still recovering must not retry prematurely.
     act(() => {
       window.dispatchEvent(new CustomEvent('nimi:state-change'));
@@ -132,6 +159,7 @@ describe('useTunnelMediaUrl', () => {
 
     // Once runtime reconnects, hook retries automatically and resolves blob URL.
     shell.snapshot.runtime.status = 'connected';
+    shell.snapshot.view = { viewKey: 'web-1', scope: {} };
     act(() => {
       window.dispatchEvent(new CustomEvent('nimi:state-change'));
     });
@@ -168,15 +196,7 @@ describe('useTunnelMediaUrl', () => {
 
   it('revokes active blob URL on explicit manual-disconnect or signed-out state-change', async () => {
     vi.stubGlobal('__NIMI_CARRIER__', 'web');
-    const shell = createFakeShell('connected') as FakeShell & {
-      snapshot: {
-        runtime: { status: string; reason?: string };
-        identity?: { status: string };
-        pendingRevocation?: boolean;
-      };
-    };
-    shell.snapshot.identity = { status: 'signed-in' };
-    shell.snapshot.pendingRevocation = false;
+    const shell = createFakeShell('connected');
     fakeShell = shell;
     URL.createObjectURL = vi.fn(() => 'blob:voicestudio/tunnel-disconnect');
     const revokeSpy = vi.fn();
@@ -191,6 +211,7 @@ describe('useTunnelMediaUrl', () => {
     });
 
     shell.snapshot.identity = { status: 'signed-out' };
+    shell.snapshot.view = null;
     shell.snapshot.runtime = { status: 'disconnected', reason: 'signed-out' };
     act(() => {
       window.dispatchEvent(new CustomEvent('nimi:state-change'));
