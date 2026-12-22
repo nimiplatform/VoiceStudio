@@ -23,7 +23,7 @@ export function backendRoot(): string {
 
 /** Supervises only VoiceStudio's bundled business and media worker. */
 export class BackendSupervisor {
-  readonly port = Number(process.env.OMNIVOICE_PORT) || 3900;
+  readonly port = (!app.isPackaged && Number(process.env.OMNIVOICE_PORT)) || 3900;
   readonly baseUrl = `http://127.0.0.1:${this.port}`;
   readonly connection = { remote: false, url: this.baseUrl, authenticated: true };
   readonly ownedRuntimeRoot = null;
@@ -67,11 +67,15 @@ export class BackendSupervisor {
       this.publish({ stage: 'failed', message: 'VoiceStudio business worker is missing. Run pnpm run setup:business.' });
       return;
     }
-    const args = app.isPackaged ? [] : [join(root, 'backend', 'nimi_main.py')];
-    const env: NodeJS.ProcessEnv = { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8',
+    const args = app.isPackaged ? [] : ['-I', '-B', '-X', 'utf8', join(root, 'backend', 'nimi_main.py')];
+    const env: NodeJS.ProcessEnv = { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1',
       VOICESTUDIO_WORKER_SECRET: this.secret, OMNIVOICE_PORT: String(this.port) };
-    for (const key of ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
-      'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'OMNIVOICE_DATA_DIR', 'OMNIVOICE_DIAGNOSTICS_DIR']) {
+    const allowedEnvKeys = app.isPackaged
+      ? ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
+          'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'OMNIVOICE_DIAGNOSTICS_DIR']
+      : ['PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
+          'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMDATA', 'OMNIVOICE_DATA_DIR', 'OMNIVOICE_DIAGNOSTICS_DIR'];
+    for (const key of allowedEnvKeys) {
       if (process.env[key]) env[key] = process.env[key];
     }
     const media = app.isPackaged ? join(root, 'media') : join(root, '.nimi/local/production-resources/media');

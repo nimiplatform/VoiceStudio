@@ -1,7 +1,11 @@
 import './lib/random-uuid';
 import { StrictMode, useEffect, useRef, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
-import { waitForNimiShell, type NimiShellElement } from '@nimiplatform/app-shell';
+import {
+  waitForNimiShell,
+  type NimiScopeChangeReason,
+  type NimiShellElement,
+} from '@nimiplatform/app-shell';
 import { useTranslation } from 'react-i18next';
 import {
   bindBrowserWorkspaceStorage,
@@ -13,9 +17,13 @@ import './styles/globals.css';
 import './styles/web.css';
 import './i18n';
 import './hooks/use-appearance';
+import { stopActivePlayback } from './lib/audio/playback';
 import { installPreloadRecovery } from './lib/preload-recovery';
 import { installGlobalErrorRecovery } from './lib/global-error-recovery';
 import { installForeignDomGuard } from './lib/foreign-dom-guard';
+import { queryClient } from './lib/query';
+import { closeDock } from './lib/store/now-playing';
+import { clearLatestOutput } from './lib/store/output';
 
 setRemoteWorkspaceStorageMode(true);
 installForeignDomGuard();
@@ -48,11 +56,36 @@ const REVOCATION_REASON_CODES = new Set([
   'RUNTIME_CLIENT_SOURCE_CHANGED',
 ]);
 
+type ScopeChangeDetail = {
+  readonly scope?: unknown;
+  readonly viewKey?: string | null;
+  readonly retained?: boolean;
+  readonly reason?: NimiScopeChangeReason;
+};
+
+export function resolveStableViewKey(
+  shell: Pick<NimiShellElement, 'scope' | 'snapshot'>,
+  detailViewKey?: string | null,
+): string | null {
+  return detailViewKey ?? shell.snapshot?.webView?.viewKey ?? shell.scope?.viewKey ?? null;
+}
+
+function disposePrivateWorkspaceState() {
+  stopActivePlayback();
+  closeDock();
+  clearLatestOutput();
+  void queryClient.cancelQueries().catch(() => {});
+  queryClient.clear();
+}
+
 export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
   const { t } = useTranslation();
   const [AppComponent, setAppComponent] = useState<ComponentType | null>(null);
   const boundHashRef = useRef<string | null>(null);
+  const boundAccountRef = useRef<string | null>(null);
+  const activeViewKeyRef = useRef<string | null>(null);
   const mountedWorkspaceRef = useRef(false);
+  const revokedLatchedRef = useRef(false);
   const syncGenerationRef = useRef(0);
 
   useEffect(() => {
@@ -69,37 +102,113 @@ export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
     const clearPrivateSubtree = () => {
       syncGenerationRef.current += 1;
       mountedWorkspaceRef.current = false;
+      activeViewKeyRef.current = null;
+      disposePrivateWorkspaceState();
       if (active) {
         setAppComponent(null);
       }
     };
 
-    const syncScope = async (shell: NimiShellElement) => {
-      const generation = ++syncGenerationRef.current;
+    const syncScope = async (shell: NimiShellElement, scopeDetail?: ScopeChangeDetail) => {
       const snapshot = shell.snapshot;
-      const signedIn = snapshot.identity.status === 'signed-in';
-      const revokedOrPaused =
+      const reasonCode = snapshot.issue?.reasonCode ?? '';
+      const hasRevocationSignal =
         snapshot.pendingRevocation ||
-        REVOCATION_REASON_CODES.has(snapshot.issue?.reasonCode ?? '');
-      const hasAuthorizedView =
-        signedIn &&
-        !revokedOrPaused &&
-        (carrier === 'web' ? snapshot.webView !== null : true);
+        REVOCATION_REASON_CODES.has(reasonCode) ||
+        scopeDetail?.reason === 'revoked';
 
-      if (!hasAuthorizedView) {
+      // Check pendingRevocation and revocation reason codes FIRST so a failed
+      // sign-out with pendingRevocation never clears the revocation latch.
+      if (hasRevocationSignal) {
+        revokedLatchedRef.current = true;
         clearPrivateSubtree();
         return;
       }
 
-      // Wait for initial connection/view before first mount, while preserving
-      // an already-mounted workspace across transient runtime reconnects.
-      if (!shell.scope && !snapshot.webView && !mountedWorkspaceRef.current) {
+      const runtimeReason =
+        snapshot.runtime.status === 'disconnected' ? snapshot.runtime.reason : undefined;
+      const isExplicitSignedOut =
+        snapshot.identity.status === 'signed-out' ||
+        runtimeReason === 'signed-out' ||
+        scopeDetail?.reason === 'signed-out';
+
+      if (isExplicitSignedOut) {
+        revokedLatchedRef.current = false;
+        clearPrivateSubtree();
         return;
       }
 
-      const stableViewKey = snapshot.webView?.viewKey ?? snapshot.identity.viewKey;
+      const isManualDisconnect =
+        runtimeReason === 'manual-disconnect' || scopeDetail?.reason === 'manual-disconnect';
+
+      if (isManualDisconnect || snapshot.identity.status !== 'signed-in') {
+        clearPrivateSubtree();
+        return;
+      }
+
+      const freshlyConnected =
+        snapshot.runtime.status === 'connected' &&
+        shell.scope !== null &&
+        !snapshot.issue &&
+        (carrier !== 'web' || snapshot.webView !== null);
+
+      if (revokedLatchedRef.current) {
+        if (!freshlyConnected) {
+          clearPrivateSubtree();
+          return;
+        }
+        revokedLatchedRef.current = false;
+      }
+
+      if (carrier === 'mobile') {
+        // Mobile has no webView retention; retire immediately on any runtime
+        // issue or unavailable state, while preserving background suspend
+        // (`session-changed`) when already mounted.
+        if (snapshot.issue !== null || snapshot.runtime.status === 'unavailable') {
+          clearPrivateSubtree();
+          return;
+        }
+        if (!shell.scope) {
+          return;
+        }
+      } else {
+        if (snapshot.webView === null) {
+          clearPrivateSubtree();
+          return;
+        }
+        // Wait for initial connection before first mount, while preserving
+        // an already-mounted workspace across transient runtime reconnects.
+        if (!shell.scope && !mountedWorkspaceRef.current) {
+          return;
+        }
+      }
+
+      const stableViewKey = resolveStableViewKey(shell, scopeDetail?.viewKey);
       const accountId = snapshot.identity.user?.accountId ?? '';
-      const partitionHash = await hashPartitionKey(`${carrier}:${stableViewKey}:${accountId}`);
+
+      if (mountedWorkspaceRef.current) {
+        if (boundAccountRef.current !== null && accountId && boundAccountRef.current !== accountId) {
+          window.location.reload();
+          return;
+        }
+        if (carrier === 'mobile') {
+          if (stableViewKey !== null) {
+            activeViewKeyRef.current = stableViewKey;
+          }
+          return;
+        }
+        if (activeViewKeyRef.current === stableViewKey) {
+          return;
+        }
+        // Web switched to a different admitted view for the same account: reset private state.
+        disposePrivateWorkspaceState();
+      }
+
+      const generation = ++syncGenerationRef.current;
+      const partitionInput = accountId
+        ? `${carrier}:account:${accountId}`
+        : `${carrier}:view:${stableViewKey ?? 'anonymous'}`;
+      const partitionHash = await hashPartitionKey(partitionInput);
       if (!active || generation !== syncGenerationRef.current) return;
 
       if (boundHashRef.current === null) {
@@ -113,17 +222,29 @@ export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
       const mod = await import('./app');
       if (active && generation === syncGenerationRef.current) {
         mountedWorkspaceRef.current = true;
+        activeViewKeyRef.current = stableViewKey;
+        if (accountId) {
+          boundAccountRef.current = accountId;
+        }
         setAppComponent(() => mod.App);
       }
     };
 
-    const onScopeChange = () => {
+    const onScopeChange = (event: Event) => {
+      if (attachedShell) {
+        const detail = (event as CustomEvent<ScopeChangeDetail | undefined>).detail;
+        void syncScope(attachedShell, detail);
+      }
+    };
+
+    const onStateChange = () => {
       if (attachedShell) {
         void syncScope(attachedShell);
       }
     };
 
     const onRevoked = () => {
+      revokedLatchedRef.current = true;
       clearPrivateSubtree();
     };
 
@@ -134,7 +255,7 @@ export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
         if (!active) return;
         attachedShell = shell;
         shell.addEventListener('nimi:scope-change', onScopeChange);
-        shell.addEventListener('nimi:state-change', onScopeChange);
+        shell.addEventListener('nimi:state-change', onStateChange);
         shell.addEventListener('nimi:revoked', onRevoked);
         void syncScope(shell);
       })
@@ -143,9 +264,10 @@ export function RemoteShellFrame({ carrier }: { carrier: 'web' | 'mobile' }) {
     return () => {
       active = false;
       syncGenerationRef.current += 1;
+      disposePrivateWorkspaceState();
       window.removeEventListener('nimi:revoked', onRevoked);
       attachedShell?.removeEventListener('nimi:scope-change', onScopeChange);
-      attachedShell?.removeEventListener('nimi:state-change', onScopeChange);
+      attachedShell?.removeEventListener('nimi:state-change', onStateChange);
       attachedShell?.removeEventListener('nimi:revoked', onRevoked);
     };
   }, [carrier]);

@@ -7,10 +7,10 @@ await mkdir(local, { recursive: true });
 const cache = await mkdtemp(path.join(local, 'test-hf-'));
 const python = path.join(root, 'backend/business/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 try {
-  const result = spawnSync(python, ['-m', 'pytest', 'backend/business/tests', 'tests/test_app_version.py',
+  const result = spawnSync(python, ['-I', '-B', '-X', 'utf8', '-m', 'pytest', 'backend/business/tests', 'tests/test_app_version.py',
     'tests/test_locale_parity.py', 'tests/test_no_hardcoded_cjk.py', '-q'], {
     cwd: root, windowsHide: true, stdio: 'inherit',
-    env: { ...process.env, PYTHONUTF8: '1', HF_HUB_OFFLINE: '1', HF_HUB_CACHE: cache },
+    env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', HF_HUB_OFFLINE: '1', HF_HUB_CACHE: cache },
   });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;

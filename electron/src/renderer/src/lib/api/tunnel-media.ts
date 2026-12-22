@@ -1,5 +1,14 @@
-import { getNimiShell } from '@nimiplatform/app-shell';
+import { getNimiShell, type NimiScopeChangeReason } from '@nimiplatform/app-shell';
 import { useEffect, useRef, useState } from 'react';
+
+const REVOCATION_REASON_CODES = new Set([
+  'RUNTIME_CLIENT_SOURCE_PAUSED',
+  'RUNTIME_CLIENT_NOT_ADMITTED',
+  'SOURCE_NOT_ALLOWED',
+  'RUNTIME_CLIENT_CONTEXT_INVALID',
+  'PRIMARY_RUNTIME_BINDING_CHANGED',
+  'RUNTIME_CLIENT_SOURCE_CHANGED',
+]);
 
 export interface UseTunnelMediaUrlOptions {
   onError?: (error: Error) => void;
@@ -61,9 +70,36 @@ export function useTunnelMediaUrl(
       setResolved(null);
     };
 
-    const onReconnect = () => {
+    const onReconnect = (event: Event) => {
+      const detail = (event as CustomEvent<{ reason?: NimiScopeChangeReason } | undefined>).detail;
+      const snapshot = getNimiShell()?.snapshot;
+      const reasonCode = snapshot?.issue?.reasonCode ?? '';
+      if (
+        snapshot?.pendingRevocation ||
+        REVOCATION_REASON_CODES.has(reasonCode) ||
+        detail?.reason === 'revoked'
+      ) {
+        onRevoked();
+        return;
+      }
+      const runtimeReason =
+        snapshot?.runtime?.status === 'disconnected' ? snapshot.runtime.reason : undefined;
+      if (
+        snapshot?.identity?.status === 'signed-out' ||
+        runtimeReason === 'signed-out' ||
+        runtimeReason === 'manual-disconnect' ||
+        detail?.reason === 'signed-out' ||
+        detail?.reason === 'manual-disconnect'
+      ) {
+        cancelled = true;
+        failed = false;
+        controller.abort();
+        revoke();
+        setResolved(null);
+        return;
+      }
       if (cancelled || revoked || activeObjectUrl || !failed) return;
-      if (getNimiShell()?.snapshot?.runtime?.status !== 'connected') return;
+      if (snapshot?.runtime?.status !== 'connected') return;
       failed = false;
       setRetryNonce((value) => value + 1);
     };

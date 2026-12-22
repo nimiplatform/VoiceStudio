@@ -7,8 +7,13 @@ import sys
 # startup so child processes (ffmpeg, ffprobe, yt-dlp, etc.) never inherit it.
 _startup_worker_secret = os.environ.pop("VOICESTUDIO_WORKER_SECRET", None) or ""
 
-# Make the App's deterministic utility package available in source and frozen builds.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Make the App's deterministic utility package available in source (-I) and frozen builds.
+_backend_dir = str(Path(__file__).resolve().parent)
+if _backend_dir not in sys.path:
+    sys.path.insert(0, _backend_dir)
+_repo_dir = str(Path(__file__).resolve().parent.parent)
+if _repo_dir not in sys.path:
+    sys.path.insert(0, _repo_dir)
 
 from business import worker_auth
 

@@ -45,7 +45,8 @@ export function subscribeNimiReadiness() {
       predicate: ({ queryKey }) => readinessKeys.has(queryKey[0]),
     });
     for (const query of queries) query.reset();
-    if (getNimiShell()?.scope) {
+    const shell = getNimiShell();
+    if (shell?.scope && !shell.snapshot?.pendingRevocation) {
       void queryClient.refetchQueries({ type: 'active', predicate: (query) => queries.includes(query) });
     }
   };

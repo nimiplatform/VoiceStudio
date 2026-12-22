@@ -165,4 +165,40 @@ describe('useTunnelMediaUrl', () => {
 
     view.unmount();
   });
+
+  it('revokes active blob URL on explicit manual-disconnect or signed-out state-change', async () => {
+    vi.stubGlobal('__NIMI_CARRIER__', 'web');
+    const shell = createFakeShell('connected') as FakeShell & {
+      snapshot: {
+        runtime: { status: string; reason?: string };
+        identity?: { status: string };
+        pendingRevocation?: boolean;
+      };
+    };
+    shell.snapshot.identity = { status: 'signed-in' };
+    shell.snapshot.pendingRevocation = false;
+    fakeShell = shell;
+    URL.createObjectURL = vi.fn(() => 'blob:voicestudio/tunnel-disconnect');
+    const revokeSpy = vi.fn();
+    URL.revokeObjectURL = revokeSpy;
+    vi.spyOn(window, 'fetch').mockResolvedValueOnce(
+      new Response(new Blob(['audio-bytes'], { type: 'audio/wav' }), { status: 200 }),
+    );
+
+    const view = render(<Probe url="/api/audio/clip.wav" />);
+    await waitFor(() => {
+      expect(view.getByTestId('resolved').textContent).toBe('blob:voicestudio/tunnel-disconnect');
+    });
+
+    shell.snapshot.identity = { status: 'signed-out' };
+    shell.snapshot.runtime = { status: 'disconnected', reason: 'signed-out' };
+    act(() => {
+      window.dispatchEvent(new CustomEvent('nimi:state-change'));
+    });
+
+    expect(revokeSpy).toHaveBeenCalledWith('blob:voicestudio/tunnel-disconnect');
+    expect(view.getByTestId('resolved').textContent).toBe('');
+
+    view.unmount();
+  });
 });

@@ -11,8 +11,8 @@ await copyFile(path.join(root, 'native/desktop-bridge/target/release/voicestudio
   path.join(resources, 'native/voicestudio-desktop-bridge.exe'));
 const python = path.join(root, 'backend/business/.venv/Scripts/python.exe');
 const script = "import sys;sys.path.insert(0,'backend');from services import media_tools;result=media_tools.acquire_bundled(wait=True);assert result['state']=='done', result;print(media_tools.bundled_dir())";
-const acquired = spawnSync(python, ['-c', script], { cwd: root, encoding: 'utf8', windowsHide: true,
-  env: { ...process.env, PYTHONUTF8: '1', OMNIVOICE_DATA_DIR: path.join(root, '.nimi/local/build-data') } });
+const acquired = spawnSync(python, ['-I', '-B', '-X', 'utf8', '-c', script], { cwd: root, encoding: 'utf8', windowsHide: true,
+  env: { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1', OMNIVOICE_DATA_DIR: path.join(root, '.nimi/local/build-data') } });
 if (acquired.status !== 0) throw new Error(acquired.stderr || acquired.error?.message || 'Media acquisition failed');
 const media = acquired.stdout.trim().split(/\r?\n/).at(-1);
 for (const file of ['ffmpeg.exe', 'ffprobe.exe']) await copyFile(path.join(media, file), path.join(resources, 'media', file));
