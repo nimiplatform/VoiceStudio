@@ -6,7 +6,7 @@ Choose models from the Nimi button at the window edge. VoiceStudio manages the r
 
 ## Development
 
-Use Node 24.24.0 or later in the 24.x series and pnpm 10.34.9. The workspace installs published Nimi packages and Electron 45.7.0. Prepare the business worker before launching the app.
+Use Node 24.24.0 or later in the 24.x series and pnpm 10.34.9. The workspace installs published Nimi packages and Electron 45.8.2. Prepare the business worker before launching the app.
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -18,6 +18,8 @@ pnpm exec nimi-app dev --shell electron
 Install uv and the Rust toolchain for the business worker and native helper. The Python environment uses `backend/business/uv.lock`. Model inference runs through Nimi Runtime. Keep the desktop app open and grant workspace access in Home for `pnpm dev:web` and `pnpm dev:mobile`.
 
 Run `pnpm test:app` for the Electron, protocol, Python and Rust tests. Use `pnpm build:electron:production` for the Windows production package or `pnpm build:web:release` for the browser client. The original standalone instructions are in [README.upstream.md](README.upstream.md).
+
+The Windows production build starts the packaged business worker in a temporary profile. It checks that the worker requires authentication, reports the release version, and shuts down when the host disconnects. This check runs without models or access to your projects.
 
 ## Model choices
 

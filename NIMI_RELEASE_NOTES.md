@@ -1,3 +1,7 @@
+# VoiceStudio 0.5.13 for Nimi
+
+- Fixed a missing configuration file that stopped VoiceStudio from starting on Windows. Update through Nimi Home and reopen VoiceStudio. Your projects and voice library stay in place.
+
 # VoiceStudio 0.5.12 for Nimi
 
 - Media requests started before a workspace is available cannot carry over to the next account. Media from an expired session stops loading.

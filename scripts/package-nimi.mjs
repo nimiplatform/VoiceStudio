@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
 import { build } from 'esbuild';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { testPackagedBusiness } from './test-packaged-business.mjs';
 
 const APP_EXECUTABLE_NAME = "voicestudio-shell";
 const APP_PRODUCT_NAME = "VoiceStudio";
@@ -188,6 +189,7 @@ try {
   await realpath(MACOS_BUILD
     ? path.join(expectedPackageRoot, `${APP_EXECUTABLE_NAME}.app`, 'Contents', 'MacOS', APP_EXECUTABLE_NAME)
     : path.join(expectedPackageRoot, `${APP_EXECUTABLE_NAME}.exe`));
+  if (!MACOS_BUILD) await testPackagedBusiness(path.join(expectedPackageRoot, 'resources'), APP_VERSION);
   packageCompleted = true;
   process.stdout.write(`[nimi-app] Electron production package: ${expectedPackageRoot}\n`);
 } finally {

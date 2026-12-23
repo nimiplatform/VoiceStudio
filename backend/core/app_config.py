@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
 
-_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "app.json"
+_ROOT = Path(sys._MEIPASS) if hasattr(sys, "_MEIPASS") else Path(__file__).resolve().parents[2]
+_CONFIG_PATH = _ROOT / "config" / "app.json"
 
 
 def _load() -> dict[str, Any]:

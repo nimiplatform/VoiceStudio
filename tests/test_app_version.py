@@ -77,9 +77,8 @@ def test_all_version_files_in_lockstep():
     """The root ``package.json`` is the SINGLE SOURCE OF TRUTH for the app
     version: Electron's builder reads it and Vite injects ``__APP_VERSION__``.
 
-    The maintained toolchain-required CI-guarded mirrors are pyproject.toml and
-    backend/core/version.py's ``_FALLBACK_VERSION`` (the frozen-backend last
-    resort). Archived Tauri manifests stay frozen at their final release.
+    The Nimi Windows release uses both Electron and the Python business
+    worker. Archived Tauri manifests stay frozen at their final release.
     """
     from pathlib import Path
 
@@ -103,6 +102,8 @@ def test_all_version_files_in_lockstep():
 
     canonical = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
     mirrors = {
+        "electron/package.json": json.loads((root / "electron/package.json").read_text(encoding="utf-8"))["version"],
+        "backend/business/pyproject.toml": _toml_version(root / "backend/business/pyproject.toml"),
         "pyproject.toml": _toml_version(root / "pyproject.toml"),
         "core/version.py": _named_literal(root / "backend/core/version.py", "_FALLBACK_VERSION"),
     }
