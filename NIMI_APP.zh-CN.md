@@ -25,4 +25,4 @@
 
 ## 开源许可与获取帮助
 
-VoiceStudio for Nimi 基于开源项目 [VoiceStudio](https://github.com/debpalash/VoiceStudio) 适配，遵循 **AGPL-3.0-only** 许可证。如需帮助或反馈问题，请前往 [github.com/nimiplatform/VoiceStudio/issues](https://github.com/nimiplatform/VoiceStudio/issues) 提交任务类型、输入格式与报错信息，切勿附带私密录音或凭据。
+VoiceStudio for Nimi 基于开源项目 [VoiceStudio](https://github.com/debpalash/VoiceStudio) 适配，遵循 **AGPL-3.0-only** 许可证。如需帮助或反馈问题，请前往 [Nimi 问题反馈](https://github.com/nimiplatform/nimi/issues) 提交任务类型、输入格式与报错信息，切勿附带私密录音或凭据。

@@ -25,4 +25,4 @@ A cloud model receives the input needed for its task. Choose a local model to ke
 
 ## License & support
 
-VoiceStudio for Nimi is adapted from the open-source [VoiceStudio](https://github.com/debpalash/VoiceStudio) project and distributed under **AGPL-3.0-only**. For help or bug reports, open an issue at [github.com/nimiplatform/VoiceStudio/issues](https://github.com/nimiplatform/VoiceStudio/issues) with the task, input format, and error message; do not include private recordings or credentials.
+VoiceStudio for Nimi is adapted from the open-source [VoiceStudio](https://github.com/debpalash/VoiceStudio) project and distributed under **AGPL-3.0-only**. For help or bug reports, open an issue on the [Nimi issue tracker](https://github.com/nimiplatform/nimi/issues) with the task, input format, and error message; do not include private recordings or credentials.
